@@ -8,10 +8,11 @@ const HTTPS = process.env.HTTPS === "1"; // npm run dev:https: phone / dusre lap
 export default defineConfig({
   plugins: [react(), ...(HTTPS ? [basicSsl()] : [])],
   resolve: {
-    alias: {
-      // y-monaco purana import path use karta hai, use sahi file pe bhejo
-      "monaco-editor/esm/vs/editor/editor.api.js": fileURLToPath(new URL("./node_modules/monaco-editor/esm/vs/editor/editor.api.js", import.meta.url)),
-    },
+    alias: [
+      // monaco-editor 0.58 ka "exports" map "monaco-editor/esm/vs/..." paths ko block karta hai.
+      // Hamare imports (aur y-monaco) yahi path use karte hain, isliye seedha package ki files pe bhejo.
+      { find: /^monaco-editor\/esm\/vs\//, replacement: fileURLToPath(new URL("./node_modules/monaco-editor/esm/vs/", import.meta.url)) },
+    ],
   },
   server: {
     port: 5173,
