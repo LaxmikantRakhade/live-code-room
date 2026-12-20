@@ -1,5 +1,7 @@
 # ⌨ Live Code Interview Room
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/LaxmikantRakhade/live-code-room)
+
 A real-time collaborative coding room for technical interviews. Create a room, share the link, and both people write code in the same editor, run it in the browser, chat and follow a shared interview timer.
 
 ## ✨ Features
