@@ -1,0 +1,7 @@
+# Render pe deploy: Docker image (compilers ke saath), ek hi web service
+services:
+  - type: web
+    name: live-code-room
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
