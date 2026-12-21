@@ -38,6 +38,7 @@ export const SOCKET_LIMITS = {
   "call-leave": { burst: 5, perSecond: 0.5 },
   "call-mute": { burst: 10, perSecond: 2 },
   settings: { burst: 10, perSecond: 2 },
+  schedule: { burst: 5, perSecond: 0.5 },
   "set-role": { burst: 20, perSecond: 4 },
   kick: { burst: 10, perSecond: 1 },
   default: { burst: 20, perSecond: 5 },

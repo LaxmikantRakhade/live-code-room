@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { tokenBucket } from "../src/rateLimit.js";
 import { canCall, canEdit, newRoomId, Room, sanitize, STARTER_CODE } from "../src/room.js";
 
-const join = (room, id, isHost = false) => room.addUser(id, { name: id, clientKey: `key-${id}`, tabId: `tab-${id}`, isHost });
+const join = (room, id, isHost = false) => room.addUser(id, { name: id, clientKey: `key-${id}`, tabId: `tab-${id}`, role: room.roleFor(`key-${id}`, isHost) });
 
 describe("Room", () => {
   test("host token check", () => {
@@ -50,8 +50,8 @@ describe("Room", () => {
 
   test("chat history is capped", () => {
     const room = new Room("aaaaaa", { hostToken: "t" });
-    for (let i = 0; i < 150; i++) room.chat.addSystem(String(i));
-    assert.equal(room.chat.messages.length, 100);
+    for (let i = 0; i < 250; i++) room.chat.addSystem(String(i));
+    assert.equal(room.chat.messages.length, 200);
     assert.equal(room.chat.messages[0].text, "50");
   });
 });

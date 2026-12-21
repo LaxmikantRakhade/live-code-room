@@ -114,6 +114,12 @@ export default function Chat({ messages, me, users }) {
     setPicker(null);
   }
 
+  function sendSticker(sticker) {
+    socket.emit("chat", { text: sticker.text, sticker: sticker.id, replyTo: replyTo?.id });
+    setReplyTo(null);
+    setPicker(null);
+  }
+
   function insertEmoji(emoji) {
     const el = inputRef.current;
     const start = el.selectionStart ?? text.length;
@@ -194,7 +200,7 @@ export default function Chat({ messages, me, users }) {
         )}
         <p className="typing">{typing && `${typing} is typing...`}</p>
         {picker && (
-          <EmojiPicker title={picker === "text" ? "Add emoji" : "Choose a reaction"} onPick={(emoji) => (picker === "text" ? insertEmoji(emoji) : react(picker, emoji))} onClose={() => setPicker(null)} />
+          <EmojiPicker title={picker === "text" ? "Add emoji" : "Choose a reaction"} onPick={(emoji) => (picker === "text" ? insertEmoji(emoji) : react(picker, emoji))} onSticker={picker === "text" && !editing ? sendSticker : undefined} onClose={() => setPicker(null)} />
         )}
         {context && (
           <div className="context">

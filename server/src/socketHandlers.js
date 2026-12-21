@@ -9,6 +9,7 @@ import { logger } from "./logger.js";
 
 const { limits } = config;
 const LEAVE_MESSAGE_DELAY_MS = 4000;
+const READ_BATCH_MS = 400;
 
 const isBinary = (value) => value instanceof Uint8Array || Buffer.isBuffer(value);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -72,11 +73,30 @@ export function attachSocketHandlers(io) {
     }
   }
 
+  // Start planned meetings on time.
+  const scheduler = setInterval(() => {
+    for (const room of rooms.values()) {
+      if (!room.startIfDue()) continue;
+      io.to(room.id).emit("schedule", { startsAt: null });
+      io.to(room.id).emit("timer", room.timerState());
+      systemMessage(room, "The meeting has started");
+    }
+  }, 500);
+  scheduler.unref();
+
+  // Read receipts are sent in batches: with 55 people every message would otherwise cause thousands of events.
+  const pendingReads = new Map(); // room -> { socketId: seq }
+  const readFlush = setInterval(() => {
+    for (const [room, reads] of pendingReads) io.to(room.id).emit("chat-read", reads);
+    pendingReads.clear();
+  }, READ_BATCH_MS);
+  readFlush.unref();
+
   // Remove rooms that have been empty for a while, so memory stays bounded.
   const sweeper = setInterval(() => {
     const now = Date.now();
     for (const [id, room] of rooms) {
-      if (room.users.size === 0 && room.emptySince && now - room.emptySince > limits.emptyRoomTtlMs) {
+      if (room.users.size === 0 && !room.startsAt && room.emptySince && now - room.emptySince > limits.emptyRoomTtlMs) {
         room.destroy();
         rooms.delete(id);
       }
@@ -177,6 +197,7 @@ export function attachSocketHandlers(io) {
         }
         if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
         target = new Room(roomId, { hostToken, seedCode: typeof data.lastCode === "string" ? data.lastCode : undefined });
+        if (isObject(data.restore)) target.restore(data.restore);
         rooms.set(roomId, target);
         logger.info("room restored by host", { roomId });
       }
@@ -202,12 +223,10 @@ export function attachSocketHandlers(io) {
       }
       leaveCurrentRoom({ announce: true });
 
-      if (target.isFull()) {
-        return reply({ error: `This room is full (maximum ${target.settings.maxPeople} people).`, code: "ROOM_FULL" });
-      }
-
       const joinAsHost = !!hostToken && target.isHostToken(hostToken) && !target.hostOnline();
-      const user = target.addUser(socket.id, { name: sanitize.name(data.name), clientKey, tabId, isHost: joinAsHost });
+      const role = target.roleFor(clientKey, joinAsHost);
+      if (!role) return reply({ error: "This room is full.", code: "ROOM_FULL" });
+      const user = target.addUser(socket.id, { name: sanitize.name(data.name), clientKey, tabId, role });
       room = target;
       socket.join(roomId);
 
@@ -241,7 +260,7 @@ export function attachSocketHandlers(io) {
     });
 
     on("awareness", (update) => {
-      if (!room || !me()) return;
+      if (!room || !canEdit(me())) return;
       if (!isBinary(update) || update.length > 16 * 1024) return;
       socket.to(room.id).emit("awareness", update);
     });
@@ -320,7 +339,8 @@ export function attachSocketHandlers(io) {
       const next = room.chat.readPosition(seq, user.readSeq);
       if (next === user.readSeq) return;
       user.readSeq = next;
-      io.to(room.id).emit("chat-read", { id: user.id, seq: next });
+      if (!pendingReads.has(room)) pendingReads.set(room, {});
+      pendingReads.get(room)[user.id] = next;
     });
 
     on("typing", () => {
@@ -330,7 +350,12 @@ export function attachSocketHandlers(io) {
 
     on("timer", (data) => {
       if (!room || !canControlTimer(me()) || !isObject(data)) return;
-      if (room.timerAction(data.action, data.minutes)) io.to(room.id).emit("timer", room.timerState());
+      if (!room.timerAction(data.action, data.minutes)) return;
+      if (data.action === "start" && room.startsAt) {
+        room.startsAt = null;
+        io.to(room.id).emit("schedule", { startsAt: null });
+      }
+      io.to(room.id).emit("timer", room.timerState());
     });
 
     // ---------- voice call (WebRTC signalling only; audio flows peer to peer) ----------
@@ -394,6 +419,16 @@ export function attachSocketHandlers(io) {
       reply({ ok: true, settings: r.settings });
     });
 
+    on("schedule", (data, reply) => {
+      const r = requireHost(reply);
+      if (!r || !isObject(data)) return;
+      const error = r.setSchedule(data);
+      if (error) return reply({ error });
+      io.to(r.id).emit("schedule", { startsAt: r.startsAt });
+      io.to(r.id).emit("timer", r.timerState());
+      reply({ ok: true });
+    });
+
     on("set-role", (data, reply) => {
       const r = requireHost(reply);
       if (!r || !isObject(data)) return;
@@ -430,6 +465,8 @@ export function attachSocketHandlers(io) {
     rooms,
     close() {
       clearInterval(sweeper);
+      clearInterval(scheduler);
+      clearInterval(readFlush);
       clearInterval(quotaReset);
       for (const room of rooms.values()) room.destroy();
       rooms.clear();

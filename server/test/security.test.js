@@ -70,7 +70,7 @@ describe("rate limits", () => {
 
   test("rate-limited requests get an explicit error", async () => {
     const host = await createRoomAsHost(server.url);
-    const replies = await Promise.all(Array.from({ length: 15 }, () => emit(host.s, "settings", { maxPeople: 5 })));
+    const replies = await Promise.all(Array.from({ length: 15 }, () => emit(host.s, "settings", { maxViewers: 5 })));
     assert.ok(replies.some((r) => r.code === "RATE_LIMITED"));
   });
 

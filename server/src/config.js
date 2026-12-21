@@ -28,9 +28,10 @@ export const config = Object.freeze({
 
   limits: Object.freeze({
     maxRooms: int("MAX_ROOMS", 500),
-    maxPeoplePerRoom: 10,
-    maxParticipantsPerRoom: 5,
-    maxConnectionsPerIp: int("MAX_CONNECTIONS_PER_IP", 30),
+    maxEditorsPerRoom: 5, // including the host
+    maxViewersPerRoom: 50,
+    maxScheduleAheadMs: 7 * 24 * 60 * 60 * 1000,
+    maxConnectionsPerIp: int("MAX_CONNECTIONS_PER_IP", 100),
     roomCreationsPerIpPerHour: int("ROOM_CREATIONS_PER_IP_PER_HOUR", 30),
     maxCodeChars: 100_000,
     maxDocChars: 250_000,
@@ -38,7 +39,7 @@ export const config = Object.freeze({
     maxQuestionChars: 5_000,
     maxChatChars: 1_000,
     maxNameChars: 24,
-    chatHistory: 100,
+    chatHistory: 200,
     maxSocketPayloadBytes: 256 * 1024,
     emptyRoomTtlMs: 60 * 60 * 1000,
   }),

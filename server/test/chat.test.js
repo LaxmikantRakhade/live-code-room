@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { closeAll, createRoomAsHost, joinAs, once, receives, startServer } from "./helpers.js";
+import { closeAll, createRoomAsHost, joinAs, once, receives, sleep, startServer } from "./helpers.js";
 
 let server;
 let host;
@@ -74,12 +74,21 @@ test("read receipts are shared and cannot go beyond the last message", async () 
   const { seq } = await send(host, guest, "read me");
   const read = once(host.s, "chat-read");
   guest.s.emit("chat-read", 999_999);
-  assert.deepEqual(await read, { id: guest.me.id, seq });
+  assert.deepEqual(await read, { [guest.me.id]: seq });
   guest.s.emit("chat-read", 1);
-  assert.equal(await receives(host.s, "chat-read"), false);
+  assert.equal(await receives(host.s, "chat-read", 700), false);
+});
+
+test("stickers carry an id and a caption, and cannot be edited", async () => {
+  const sticker = await send(host, guest, { text: "Great job!", sticker: "great-job" });
+  assert.equal(sticker.sticker, "great-job");
+  host.s.emit("chat-edit", { id: sticker.id, text: "changed" });
+  assert.equal(await receives(guest.s, "chat-update"), false);
+  assert.equal((await send(host, guest, { text: "bad id", sticker: "../x" })).sticker, undefined);
 });
 
 test("messages carry the sender's role at the time of sending", async () => {
+  await sleep(2500); // let the chat rate limit recover
   assert.equal((await send(host, guest, "from the host")).role, "host");
   assert.equal((await send(guest, host, "from an editor")).role, "editor");
   host.s.emit("set-role", { userId: guest.me.id, role: "viewer" });

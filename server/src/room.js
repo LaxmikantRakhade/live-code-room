@@ -74,7 +74,9 @@ export class Room {
     this.language = "javascript";
     this.chat = new ChatLog();
     this.timer = { duration: 45 * 60, remaining: 45 * 60, running: false, endsAt: null };
-    this.settings = { maxPeople: limits.maxPeoplePerRoom, maxEditors: limits.maxParticipantsPerRoom };
+    this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true };
+    /** Planned start of the meeting (epoch ms), or null. The timer starts by itself at that moment. */
+    this.startsAt = null;
 
     /** socketId -> public user object */
     this.users = new Map();
@@ -116,8 +118,11 @@ export class Room {
     return this.count((u) => u.role === ROLES.HOST) > 0;
   }
 
-  isFull() {
-    return this.users.size >= this.settings.maxPeople;
+  /** The role a newcomer gets, or null when the room is full. */
+  roleFor(clientKey, isHost) {
+    if (isHost) return ROLES.HOST;
+    if (this.savedRoles.get(clientKey) !== ROLES.VIEWER && this.editorCount() < this.settings.maxEditors) return ROLES.EDITOR;
+    return this.count((u) => u.role === ROLES.VIEWER) < this.settings.maxViewers ? ROLES.VIEWER : null;
   }
 
   /** Socket ids already in the room for the same browser tab (a refresh opens a new socket before the old one closes). */
@@ -126,13 +131,9 @@ export class Room {
     return [...this.sessions].filter(([sid, s]) => s.tabId === tabId && sid !== currentSocketId).map(([sid]) => sid);
   }
 
-  /** Adds a user and decides their role. Returns the public user object. */
-  addUser(socketId, { name, clientKey, tabId, isHost }) {
+  /** Adds a user with a role from `roleFor`. Returns the public user object. */
+  addUser(socketId, { name, clientKey, tabId, role }) {
     const usedColors = new Set(this.list().map((u) => u.color));
-    const saved = this.savedRoles.get(clientKey);
-    let role = ROLES.VIEWER;
-    if (isHost) role = ROLES.HOST;
-    else if (saved !== ROLES.VIEWER && this.editorCount() < this.settings.maxEditors) role = ROLES.EDITOR;
 
     const user = {
       id: socketId,
@@ -176,10 +177,51 @@ export class Room {
   }
 
   /** Applies host settings, clamped to the global limits. */
-  updateSettings({ maxPeople, maxEditors } = {}) {
+  updateSettings({ maxEditors, maxViewers, allowScreenshots } = {}) {
     const clamp = (v, min, max, fallback) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : fallback);
-    this.settings.maxPeople = clamp(maxPeople, 2, limits.maxPeoplePerRoom, this.settings.maxPeople);
-    this.settings.maxEditors = clamp(maxEditors, 1, limits.maxParticipantsPerRoom, this.settings.maxEditors);
+    this.settings.maxEditors = clamp(maxEditors, 1, limits.maxEditorsPerRoom, this.settings.maxEditors);
+    this.settings.maxViewers = clamp(maxViewers, 0, limits.maxViewersPerRoom, this.settings.maxViewers);
+    if (typeof allowScreenshots === "boolean") this.settings.allowScreenshots = allowScreenshots;
+  }
+
+  /** Plans the start of the meeting; `startsAt: null` cancels it. Returns an error message, or null on success. */
+  setSchedule({ startsAt, minutes }) {
+    if (startsAt === null) {
+      this.startsAt = null;
+      return null;
+    }
+    const ahead = startsAt - Date.now();
+    if (!Number.isInteger(startsAt) || ahead <= 0) return "Choose a start time in the future.";
+    if (ahead > limits.maxScheduleAheadMs) return "The meeting can be planned up to 7 days ahead.";
+    if (!TIMER_PRESETS.includes(minutes)) return "Choose one of the listed durations.";
+    this.timerAction("set", minutes);
+    this.startsAt = startsAt;
+    return null;
+  }
+
+  /** Starts the timer when the planned time has come. Returns true if it did. */
+  startIfDue() {
+    if (!this.startsAt || Date.now() < this.startsAt) return false;
+    this.startsAt = null;
+    this.timerAction("reset");
+    this.timerAction("start");
+    return true;
+  }
+
+  /** Brings back what the host's browser remembers after the server lost the room. */
+  restore({ settings, startsAt, minutes }) {
+    this.updateSettings(settings && typeof settings === "object" ? settings : {});
+    if (!Number.isInteger(startsAt) || !TIMER_PRESETS.includes(minutes)) return;
+    if (startsAt > Date.now()) {
+      this.setSchedule({ startsAt, minutes });
+      return;
+    }
+    // The meeting began while the server was away: resume with the time that is left.
+    const left = minutes * 60 - Math.round((Date.now() - startsAt) / 1000);
+    if (left <= 0) return;
+    this.timerAction("set", minutes);
+    this.timer.remaining = left;
+    this.timerAction("start");
   }
 
   /** When the editor limit drops, the most recent editors become viewers. Returns the demoted users. */
@@ -245,7 +287,8 @@ export class Room {
       messages: this.chat.messages,
       timer: this.timerState(),
       settings: this.settings,
-      limits: { people: limits.maxPeoplePerRoom, editors: limits.maxParticipantsPerRoom },
+      startsAt: this.startsAt,
+      limits: { editors: limits.maxEditorsPerRoom, viewers: limits.maxViewersPerRoom },
     };
   }
 

@@ -17,6 +17,7 @@ This is not a full sandbox. Programs share the container and can reach the netwo
 
 - Anyone with a room link can join until the room is full.
 - Removing someone blocks their browser, not the person: clearing site data gets around it.
+- "Allow screenshots: off" is a deterrent. A web page cannot block the operating system's capture tools, screen recorders or a phone camera.
 - Rooms are held in memory and are lost when the server restarts. The host's browser can restore the code.
 
 ## Reporting

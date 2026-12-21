@@ -66,7 +66,7 @@ describe("rooms", () => {
 
   test("a page refresh in the same tab does not create a duplicate user", async () => {
     const host = await createRoomAsHost(url);
-    await emit(host.s, "settings", { maxPeople: 2 });
+    await emit(host.s, "settings", { maxEditors: 1, maxViewers: 1 });
     const first = await joinAs(url, host.roomId, "A", { tabId: "tab-refresh-test" });
     for (let i = 0; i < 4; i++) {
       const again = await joinAs(url, host.roomId, "A", { tabId: "tab-refresh-test", clientKey: first.clientKey });
@@ -76,12 +76,12 @@ describe("rooms", () => {
     assert.equal(host.users.length, 2);
   });
 
-  test("people limit: 10 by default, the 11th is refused", async () => {
+  test("holds 5 editors and 50 viewers, then refuses", async () => {
     const host = await createRoomAsHost(url);
-    for (let i = 1; i < 10; i++) await joinAs(url, host.roomId, `U${i}`);
-    await sleep(100);
-    assert.equal(host.users.length, 10);
-    assert.equal(host.users.filter((u) => u.role !== "viewer").length, 5, "host + 4 editors");
+    await Promise.all(Array.from({ length: 54 }, (_, i) => joinAs(url, host.roomId, `U${i}`)));
+    await sleep(200);
+    assert.equal(host.users.length, 55);
+    assert.equal(host.users.filter((u) => u.role === "viewer").length, 50);
     const extra = await joinAs(url, host.roomId, "Extra");
     assert.equal(extra.code, "ROOM_FULL");
   });
@@ -141,7 +141,7 @@ describe("host controls", () => {
     await emit(host.s, "set-role", { userId: a.me.id, role: "viewer" });
     assert.deepEqual(await emit(host.s, "set-role", { userId: b.me.id, role: "editor" }), { ok: true });
 
-    assert.match((await emit(a.s, "settings", { maxPeople: 2 })).error, /host/);
+    assert.match((await emit(a.s, "settings", { maxViewers: 2 })).error, /host/);
     assert.match((await emit(a.s, "kick", { userId: b.me.id })).error, /host/);
     assert.match((await emit(host.s, "set-role", { userId: host.me.id, role: "viewer" })).error, /host/);
 
@@ -173,8 +173,8 @@ describe("host controls", () => {
 
   test("settings are clamped to the global limits", async () => {
     const host = await createRoomAsHost(url);
-    const res = await emit(host.s, "settings", { maxPeople: 999, maxEditors: -3 });
-    assert.deepEqual(res.settings, { maxPeople: 10, maxEditors: 1 });
+    const res = await emit(host.s, "settings", { maxViewers: 999, maxEditors: -3, allowScreenshots: "no" });
+    assert.deepEqual(res.settings, { maxEditors: 1, maxViewers: 50, allowScreenshots: true });
   });
 
   test("only the host can set the interview question", async () => {
@@ -273,6 +273,39 @@ describe("chat and timer", () => {
     assert.deepEqual(await preset, { duration: 1800, remaining: 1800, running: false });
     host.s.emit("timer", { action: "set", minutes: 7 });
     assert.equal(await receives(viewer.s, "timer"), false, "only preset durations are accepted");
+  });
+});
+
+describe("planned meetings", () => {
+  test("the timer starts by itself at the planned time", async () => {
+    const host = await createRoomAsHost(url);
+    const guest = await joinAs(url, host.roomId, "Guest");
+    assert.match((await emit(guest.s, "schedule", { startsAt: Date.now() + 5000, minutes: 30 })).error, /host/);
+    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() - 5000, minutes: 30 })).error, /future/);
+    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 5000, minutes: 7 })).error, /durations/);
+    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 8 * 86_400_000, minutes: 30 })).error, /7 days/);
+
+    const startsAt = Date.now() + 1200;
+    const started = once(guest.s, "timer", (t) => t.running);
+    assert.deepEqual(await emit(host.s, "schedule", { startsAt, minutes: 30 }), { ok: true });
+    assert.equal((await started).duration, 1800);
+    assert.ok(Date.now() >= startsAt);
+  });
+
+  test("a planned meeting can be cancelled", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "schedule", { startsAt: Date.now() + 700, minutes: 30 });
+    await emit(host.s, "schedule", { startsAt: null });
+    assert.equal(await receives(host.s, "timer", 1500), false);
+  });
+
+  test("the host's browser restores settings and the running meeting after a restart", async () => {
+    const restore = { settings: { allowScreenshots: false, maxViewers: 20 }, startsAt: Date.now() - 600_000, minutes: 30 };
+    const s = await connect(url);
+    const res = await emit(s, "join-room", { roomId: "restored0002", name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore });
+    assert.deepEqual(res.settings, { maxEditors: 5, maxViewers: 20, allowScreenshots: false });
+    assert.equal(res.timer.running, true);
+    assert.ok(Math.abs(res.timer.remaining - 1200) <= 1);
   });
 });
 

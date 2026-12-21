@@ -1,9 +1,32 @@
-import { isOnlyEmoji, QUICK_REACTIONS } from "../emoji";
+import { isOnlyEmoji, QUICK_REACTIONS, splitEmoji } from "../emoji";
+import { findSticker } from "../stickers";
+import AnimatedEmoji from "./AnimatedEmoji.jsx";
 import RichText from "./RichText.jsx";
 
 const ROLE_LABEL = { host: "Host", editor: "Editor" };
 
 const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function Body({ message }) {
+  const sticker = message.sticker && findSticker(message.sticker);
+  if (sticker) {
+    return (
+      <div className="sticker">
+        <AnimatedEmoji emoji={sticker.emoji} size={96} />
+        <span>{sticker.text}</span>
+      </div>
+    );
+  }
+  if (!isOnlyEmoji(message.text)) return <RichText text={message.text} />;
+  const emoji = splitEmoji(message.text);
+  return (
+    <div className="text big">
+      {emoji.map((e, i) => (
+        <AnimatedEmoji key={i} emoji={e} size={emoji.length === 1 ? 72 : 46} />
+      ))}
+    </div>
+  );
+}
 
 function Ticks({ message, others }) {
   const readers = others.filter((u) => u.readSeq >= message.seq);
@@ -72,14 +95,14 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
         </button>
       )}
 
-      {isOnlyEmoji(message.text) ? <div className="text big">{message.text}</div> : <RichText text={message.text} />}
+      <Body message={message} />
       <Reactions reactions={message.reactions} myUid={me?.uid} onReact={onReact} />
 
       {reacting && (
         <div className="quick" role="group" aria-label="React">
           {QUICK_REACTIONS.map((emoji) => (
             <button key={emoji} onClick={() => onReact(emoji)} aria-label={`React with ${emoji}`}>
-              {emoji}
+              <AnimatedEmoji emoji={emoji} size={26} />
             </button>
           ))}
           <button onClick={onMoreEmoji} aria-label="More emoji">
@@ -93,7 +116,7 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
           React
         </button>
         <button onClick={onReply}>Reply</button>
-        {mine && <button onClick={onEdit}>Edit</button>}
+        {mine && !message.sticker && <button onClick={onEdit}>Edit</button>}
         {(mine || me?.role === "host") && <button onClick={onDelete}>Delete</button>}
       </div>
     </li>

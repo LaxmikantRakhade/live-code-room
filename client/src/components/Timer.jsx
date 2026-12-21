@@ -5,20 +5,29 @@ import { socket } from "../socket";
 const PRESETS = [15, 30, 45, 60, 90];
 const format = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-export default function Timer({ timer, canControl }) {
+export default function Timer({ timer, canControl, startsAt }) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!timer.running) return;
+    if (!timer.running && !startsAt) return;
     const id = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(id);
-  }, [timer.running]);
+  }, [timer.running, startsAt]);
 
   const left = timer.running ? Math.max(0, Math.round((timer.localEnds - now) / 1000)) : timer.remaining;
   const send = (action, minutes) => socket.emit("timer", { action, minutes });
 
+  const untilStart = startsAt ? Math.max(0, Math.round((startsAt - now) / 1000)) : 0;
+  const startLabel = startsAt && new Date(startsAt).toLocaleString([], { ...(untilStart > 43_200 && { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+
   return (
     <div className={`timer ${left === 0 ? "up" : left < 300 ? "low" : ""}`} role="timer" aria-label="Interview timer">
+      {startsAt && (
+        <span className="starts" title="The timer starts by itself">
+          Starts {startLabel}
+          {untilStart < 3600 && ` (in ${format(untilStart)})`}
+        </span>
+      )}
       <b>{left === 0 ? "Time's up" : format(left)}</b>
       {canControl &&
         (timer.running ? (

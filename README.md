@@ -9,8 +9,10 @@ A real-time coding interview room. Create a room, share the link, and write and 
 - Shared Monaco editor with live cursors and conflict-free editing (Yjs)
 - Run C, C++, Java, Python and JavaScript with program input; output is shared with the room
 - Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
-- Host controls: editor and viewer roles, room limits, removing people
-- Chat with emoji, reactions, replies, editing, deleting, read receipts and text formatting
+- Up to 5 editors and 50 viewers per room
+- Host controls: roles, limits, removing people, discouraging screenshots
+- Planned meetings: the timer starts by itself at the chosen time
+- Chat with animated emoji, stickers, reactions, replies, editing, deleting, read receipts and text formatting
 - Interview question and a shared timer
 - Reconnects automatically and survives page refreshes
 
@@ -51,6 +53,10 @@ All variables are optional.
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/LaxmikantRakhade/live-code-room)
 
 The Docker image contains the app and all compilers.
+
+## Credits
+
+Animated emoji: [Noto Emoji Animation](https://googlefonts.github.io/noto-emoji-animation/) by Google, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## More
 

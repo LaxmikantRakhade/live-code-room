@@ -1,10 +1,11 @@
 // Host-only settings: room limits, editor/viewer roles and removing people.
 import { useEffect, useState } from "react";
 import { request } from "../socket";
+import MeetingSchedule from "./MeetingSchedule.jsx";
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-export default function HostPanel({ users, settings, limits, onClose }) {
+export default function HostPanel({ users, settings, limits, timer, startsAt, onClose }) {
   const [error, setError] = useState("");
   const [confirmKick, setConfirmKick] = useState(null);
 
@@ -37,15 +38,15 @@ export default function HostPanel({ users, settings, limits, onClose }) {
 
         <div className="limits">
           <label>
-            <span>Maximum people</span>
-            <select value={settings.maxPeople} onChange={(e) => handle("settings", { maxPeople: Number(e.target.value) })}>
-              {range(2, limits.people).map((n) => (
+            <span>Maximum viewers</span>
+            <select value={settings.maxViewers} onChange={(e) => handle("settings", { maxViewers: Number(e.target.value) })}>
+              {range(0, limits.viewers).map((n) => (
                 <option key={n} value={n}>
                   {n}
                 </option>
               ))}
             </select>
-            <small>{users.length} in the room</small>
+            <small>{users.length - editors} viewing now</small>
           </label>
           <label>
             <span>Maximum editors (including you)</span>
@@ -59,6 +60,19 @@ export default function HostPanel({ users, settings, limits, onClose }) {
             <small>{editors} editing now</small>
           </label>
         </div>
+
+        <MeetingSchedule key={`${startsAt}-${timer.duration}`} startsAt={startsAt} timer={timer} onSave={(plan) => handle("schedule", plan)} />
+
+        <label className="toggle">
+          <input type="checkbox" checked={settings.allowScreenshots} onChange={(e) => handle("settings", { allowScreenshots: e.target.checked })} />
+          <span>
+            <b>Allow screenshots</b>
+            <small>
+              When off, everyone except you sees a watermark with their name, and the room is hidden while they press screenshot keys or switch windows. Browsers cannot fully block
+              screenshots, especially on phones.
+            </small>
+          </span>
+        </label>
 
         {error && (
           <p className="error" role="alert">

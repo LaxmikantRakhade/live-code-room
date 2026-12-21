@@ -8,6 +8,7 @@ const QUOTE_CHARS = 120;
 export const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 const cleanText = (value) => (typeof value === "string" ? value.replace(/\r\n/g, "\n").slice(0, limits.maxChatChars).trim() : "");
+const isStickerId = (value) => typeof value === "string" && /^[a-z0-9-]{1,30}$/.test(value);
 const isEmoji = (value) => typeof value === "string" && value.length <= 32 && /^\p{RGI_Emoji}$/v.test(value);
 
 export class ChatLog {
@@ -31,13 +32,14 @@ export class ChatLog {
     return this.#push({ system: true, text });
   }
 
-  /** Accepts plain text or { text, replyTo }. Returns null when there is nothing to send. */
+  /** Accepts plain text or { text, replyTo, sticker }. A sticker's text is its caption. Returns null when there is nothing to send. */
   send(user, data) {
     const text = cleanText(typeof data === "string" ? data : data?.text);
     if (!text) return null;
     const original = this.#find(data?.replyTo);
     const replyTo = original ? { id: original.id, name: original.name, text: original.text.slice(0, QUOTE_CHARS) } : null;
-    return this.#push({ from: user.uid, name: user.name, color: user.color, role: user.role, text, replyTo, reactions: {} });
+    const sticker = isStickerId(data?.sticker) ? data.sticker : undefined;
+    return this.#push({ from: user.uid, name: user.name, color: user.color, role: user.role, text, sticker, replyTo, reactions: {} });
   }
 
   /** One reaction per person: the same emoji again removes it, another one replaces it. */
@@ -53,7 +55,7 @@ export class ChatLog {
   edit(user, { id, text }) {
     const message = this.#find(id);
     const next = cleanText(text);
-    if (!message || !next || message.from !== user.uid || Date.now() - message.time > EDIT_WINDOW_MS) return [];
+    if (!message || message.sticker || !next || message.from !== user.uid || Date.now() - message.time > EDIT_WINDOW_MS) return [];
     if (next === message.text) return [];
     message.text = next;
     message.edited = true;
@@ -64,7 +66,7 @@ export class ChatLog {
   remove(user, { id }, { isHost }) {
     const message = this.#find(id);
     if (!message || (message.from !== user.uid && !isHost)) return [];
-    Object.assign(message, { deleted: true, text: "", replyTo: null, reactions: {}, edited: false });
+    Object.assign(message, { deleted: true, text: "", sticker: undefined, replyTo: null, reactions: {}, edited: false });
     return [message, ...this.#updateQuotes(id, "Deleted message")];
   }
 

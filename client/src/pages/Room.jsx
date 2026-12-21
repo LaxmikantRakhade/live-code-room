@@ -9,11 +9,12 @@ import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
 import Chat from "../components/Chat.jsx";
 import HostPanel from "../components/HostPanel.jsx";
 import Output from "../components/Output.jsx";
+import PeopleList from "../components/PeopleList.jsx";
 import Question from "../components/Question.jsx";
+import ScreenGuard from "../components/ScreenGuard.jsx";
 import Timer from "../components/Timer.jsx";
 import VoiceCall from "../components/VoiceCall.jsx";
 
-const ROLE_LABEL = { host: "Host", editor: "Editor", viewer: "Viewer" };
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 function subscribeToConnection(callback) {
@@ -23,6 +24,17 @@ function subscribeToConnection(callback) {
     socket.off("connect", callback);
     socket.off("disconnect", callback);
   };
+}
+
+// Rooms live in the server's memory. The host's browser keeps the settings and meeting time so it can
+// bring them back if the server restarted.
+const restoreKey = (roomId) => `lcr-room-${roomId}`;
+function readRestore(roomId) {
+  try {
+    return JSON.parse(storage.get(restoreKey(roomId))) || {};
+  } catch {
+    return {};
+  }
 }
 
 /** Escapes a string for use inside a CSS `content: "..."` value. */
@@ -53,6 +65,7 @@ export default function Room() {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [timer, setTimer] = useState(null);
+  const [startsAt, setStartsAt] = useState(null); // planned start of the meeting
   const [output, setOutput] = useState(null);
   const [running, setRunning] = useState(false);
   const [stdin, setStdin] = useState("");
@@ -78,6 +91,7 @@ export default function Room() {
         clientKey,
         tabId,
         hostToken,
+        restore: hostToken ? readRestore(roomId) : undefined,
         lastCode: hostToken ? lastCodeRef.current || undefined : undefined,
       });
       if (res.error) {
@@ -93,6 +107,7 @@ export default function Room() {
       setLanguage(res.language);
       setQuestion(res.question || "");
       onTimer(res.timer);
+      setStartsAt(res.startsAt);
       collabRef.current?.destroy();
       collabRef.current = createCollab(socket, res.yState);
       setCollab(collabRef.current);
@@ -100,9 +115,10 @@ export default function Room() {
     }
 
     const onConnect = () => join();
-    const onChat = (msg) => setMessages((list) => [...list.slice(-99), msg]);
+    const onChat = (msg) => setMessages((list) => [...list.slice(-199), msg]);
     const onChatUpdate = (msg) => setMessages((list) => list.map((m) => (m.id === msg.id ? msg : m)));
-    const onChatRead = ({ id, seq }) => setUsers((list) => list.map((u) => (u.id === id ? { ...u, readSeq: seq } : u)));
+    const onChatRead = (reads) => setUsers((list) => list.map((u) => (u.id in reads ? { ...u, readSeq: reads[u.id] } : u)));
+    const onSchedule = (plan) => setStartsAt(plan.startsAt);
     const onRunStart = ({ by }) => setOutput({ pending: true, by, lines: [] });
     const onKicked = () => setError({ message: "The host removed you from this room.", code: "BANNED" });
     const onNotice = ({ text }) => setNotice(text);
@@ -117,6 +133,7 @@ export default function Room() {
     socket.on("chat-update", onChatUpdate);
     socket.on("chat-read", onChatRead);
     socket.on("timer", onTimer);
+    socket.on("schedule", onSchedule);
     socket.on("run-start", onRunStart);
     socket.on("run-output", setOutput);
     socket.on("kicked", onKicked);
@@ -134,6 +151,7 @@ export default function Room() {
       socket.off("chat-update", onChatUpdate);
       socket.off("chat-read", onChatRead);
       socket.off("timer", onTimer);
+      socket.off("schedule", onSchedule);
       socket.off("run-start", onRunStart);
       socket.off("run-output", setOutput);
       socket.off("kicked", onKicked);
@@ -165,12 +183,25 @@ export default function Room() {
   const canEdit = canEditRole(role);
   const isHost = role === "host";
 
-  // Publish my identity for cursor labels and drop cursors of people who left.
+  // Publish my identity for cursor labels and drop cursors of people who left or can no longer edit.
+  // Runs when people come and go (newcomers need the existing cursors), not on every read receipt.
+  const myId = myself?.id;
+  const everyone = users.map((u) => u.id).join();
+  const editors = users.filter((u) => canEditRole(u.role)).map((u) => u.id).join();
   useEffect(() => {
-    if (!collab || !myself) return;
-    collab.awareness.setLocalStateField("user", { id: myself.id });
-    collab.removeGone(new Set(users.map((u) => u.id)));
-  }, [collab, users, myself]);
+    if (!collab || !myId) return;
+    if (canEdit) collab.awareness.setLocalStateField("user", { id: myId });
+    collab.removeGone(new Set(editors.split(",")));
+  }, [collab, everyone, editors, myId, canEdit]);
+
+  useEffect(() => {
+    if (!isHost || !settings || !timer) return;
+    const saved = readRestore(roomId);
+    const next = { ...saved, settings };
+    if (startsAt) Object.assign(next, { startsAt, minutes: timer.duration / 60 });
+    else if (saved.startsAt > Date.now() + 2000) delete next.startsAt; // cancelled, or started by hand
+    storage.set(restoreKey(roomId), JSON.stringify(next));
+  }, [isHost, settings, startsAt, timer, roomId]);
 
   // Remote cursor colours and name labels. Names and colours come from the server's user list,
   // never from other clients' awareness data, so they cannot inject CSS.
@@ -325,6 +356,7 @@ export default function Room() {
 
   return (
     <div className="room">
+      {settings && !settings.allowScreenshots && !isHost && <ScreenGuard name={myself?.name || ""} />}
       {offlineLong && (
         <div className="offline" role="alert">
           Connection to the server lost. Reconnecting...
@@ -345,18 +377,9 @@ export default function Room() {
           </span>
           <button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
         </div>
-        <ul className="users" aria-label="People in the room">
-          {users.map((u) => (
-            <li key={u.id} style={{ "--c": u.color }} title={`${u.name}: ${ROLE_LABEL[u.role]}`}>
-              <i aria-hidden="true">{u.name[0]?.toUpperCase()}</i>
-              {u.name}
-              {u.id === me?.id && " (you)"}
-              {u.role !== "editor" && <span className={`badge ${u.role}`}>{ROLE_LABEL[u.role]}</span>}
-            </li>
-          ))}
-        </ul>
+        <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
-        {timer && <Timer timer={timer} canControl={canEdit} />}
+        {timer && <Timer timer={timer} canControl={canEdit} startsAt={startsAt} />}
         <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
         {isHost && (
           <button className="settings-btn" onClick={() => setShowSettings(true)}>
@@ -367,7 +390,7 @@ export default function Room() {
           Leave
         </button>
       </header>
-      {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} onClose={() => setShowSettings(false)} />}
+      {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} timer={timer} startsAt={startsAt} onClose={() => setShowSettings(false)} />}
 
       <section className="workspace">
         <div className="editor-col">
