@@ -67,7 +67,7 @@ export default function Home() {
         <ThemeButton />
       </header>
       <main>
-        <h1>Code together, live</h1>
+        <h1>Online collaborative code editor</h1>
         <section className="card">
           <label htmlFor="name">Your name</label>
           <input
@@ -128,6 +128,9 @@ export default function Home() {
           )}
         </section>
         <SavedFiles />
+        <footer className="site-footer">
+          <a href="/about">About {APP_NAME}</a>
+        </footer>
       </main>
     </div>
   );

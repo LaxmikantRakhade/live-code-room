@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://live-code-room.onrender.com/sitemap.xml

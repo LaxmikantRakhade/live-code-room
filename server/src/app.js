@@ -87,15 +87,27 @@ export function createApp(rooms) {
   });
 
   if (fs.existsSync(DIST_DIR)) {
+    // An invite link shows its own title in chats, and rooms stay out of search engines.
+    const roomPage = fs
+      .readFileSync(path.join(DIST_DIR, "index.html"), "utf8")
+      .replace(/<title>.*?<\/title>/, "<title>CodeMeet room</title>")
+      .replace(/(property="og:title" content=")[^"]*/, "$1Join a CodeMeet room")
+      .replace(/<link rel="canonical"[^>]*>|<meta property="og:url"[^>]*>|<script type="application\/ld\+json">[\s\S]*?<\/script>/g, "")
+      .replace(/<h1>.*?<\/h1>/, "")
+      .replace(/<footer.*?<\/footer>/, "");
     // Hashed assets never change, so they can be cached for a year; index.html must always be revalidated.
     app.use(
       "/assets",
       express.static(path.join(DIST_DIR, "assets"), { immutable: true, maxAge: "1y", index: false, fallthrough: false }),
     );
+    // One address per page, so search engines do not see duplicates.
+    app.get(["/index.html", "/about.html"], (req, res) => res.redirect(301, req.path === "/index.html" ? "/" : "/about"));
     app.use(express.static(DIST_DIR, { index: false, maxAge: "1h" }));
-    app.get(/^\/(?:room\/[a-z0-9]{6,32}\/?)?$/, (req, res) => {
-      if (req.path !== "/") res.set("X-Robots-Tag", "noindex"); // rooms are private
-      res.set("Cache-Control", "no-cache").sendFile(path.join(DIST_DIR, "index.html"));
+    app.get(["/", "/about"], (req, res) => {
+      res.set("Cache-Control", "no-cache").sendFile(path.join(DIST_DIR, req.path === "/" ? "index.html" : "about.html"));
+    });
+    app.get(/^\/room\/[a-z0-9]{6,32}\/?$/, (req, res) => {
+      res.set({ "Cache-Control": "no-cache", "X-Robots-Tag": "noindex" }).type("html").send(roomPage);
     });
   }
 

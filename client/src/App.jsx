@@ -4,10 +4,10 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import Home from "./pages/Home.jsx";
 import NotFound from "./pages/NotFound.jsx";
 
-// The editor is large, so it is a separate download: the home page appears at once and fetches it in the background.
+// The editor is large, so it is a separate download: the home page appears at once and fetches it as soon as somebody uses the page.
 const loadRoom = () => import("./pages/Room.jsx");
 const Room = lazy(loadRoom);
-setTimeout(() => loadRoom().catch(() => {}), 1000);
+for (const event of ["pointermove", "pointerdown", "keydown"]) window.addEventListener(event, () => loadRoom().catch(() => {}), { once: true });
 
 export default function App() {
   return (

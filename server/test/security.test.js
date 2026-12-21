@@ -1,6 +1,7 @@
 // Security tests: HTTP headers, origin checks, rate limits, connection and room quotas.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { closeAll, connect, createRoomAsHost, emit, joinAs, once, sleep, startServer } from "./helpers.js";
 
@@ -43,6 +44,36 @@ describe("HTTP", () => {
       const res = await fetch(`${server.url}${p}`);
       assert.equal(res.status, 404, p);
     }
+  });
+});
+
+const isBuilt = fs.existsSync(new URL("../../client/dist/about.html", import.meta.url));
+describe("search engines", { skip: !isBuilt && "the client is not built" }, () => {
+  const get = async (path) => {
+    const res = await fetch(`${server.url}${path}`, { redirect: "manual" });
+    return { res, body: await res.text() };
+  };
+
+  test("public pages can be indexed and describe themselves", async () => {
+    for (const path of ["/", "/about"]) {
+      const { res, body } = await get(path);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("x-robots-tag"), null);
+      assert.ok(body.includes(`<link rel="canonical" href="https://live-code-room.onrender.com${path}"`));
+      assert.match(body, /<h1>[^<]+<\/h1>/);
+      assert.ok(body.match(/<title>(.*?)<\/title>/)[1].length <= 60);
+      JSON.parse(body.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+    }
+    assert.match((await get("/robots.txt")).body, /Sitemap: https:/);
+    for (const [, url] of (await get("/sitemap.xml")).body.matchAll(/<loc>(.*?)<\/loc>/g)) assert.equal((await get(new URL(url).pathname)).res.status, 200);
+    assert.equal((await get("/about.html")).res.headers.get("location"), "/about");
+  });
+
+  test("rooms stay out of search engines", async () => {
+    const { res, body } = await get("/room/abcdef1234");
+    assert.equal(res.headers.get("x-robots-tag"), "noindex");
+    assert.ok(!body.includes("canonical"));
+    assert.ok(body.includes("Join a CodeMeet room"));
   });
 });
 

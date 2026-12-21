@@ -25,5 +25,5 @@ export default defineConfig({
       "/ice": "http://localhost:3001", // STUN/TURN servers for voice calls
     },
   },
-  build: { chunkSizeWarningLimit: 6000 }, // Monaco is large by nature
+  build: { chunkSizeWarningLimit: 6000, rollupOptions: { input: ["index.html", "about.html"] } }, // Monaco is large by nature
 });

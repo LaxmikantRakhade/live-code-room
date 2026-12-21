@@ -1,6 +1,6 @@
 // Personal preferences. They are kept in this browser and never affect other people in the room.
 import { useSyncExternalStore } from "react";
-import { storage } from "./socket";
+import { storage } from "./storage";
 
 const KEY = "lcr-settings";
 
