@@ -19,8 +19,8 @@ export const canRunFile = (name) => RUNNABLE.has(extensionOf(name));
 
 /** Returns what is wrong with a new name, or null. The server checks the same pattern. */
 export function nameProblem(name, otherNames = []) {
-  if (name.length > 40 || !/^[A-Za-z0-9_][A-Za-z0-9_-]*\.[A-Za-z0-9]{1,8}$/.test(name)) return "Use letters, numbers, - and _, with an extension. Example: utils.py";
-  if (mainLanguage(name)) return `${name} is reserved for the main file.`;
+  if (name.length > 40 || !/^[A-Za-z0-9_][A-Za-z0-9_-]*\.[A-Za-z0-9]{1,8}$/.test(name)) return "Use only letters, numbers, - and _";
+  if (mainLanguage(name)) return `${name} is the name of the main file.`;
   if (otherNames.some((other) => other.toLowerCase() === name.toLowerCase())) return `${name} already exists.`;
   return null;
 }

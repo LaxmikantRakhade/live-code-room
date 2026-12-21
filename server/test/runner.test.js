@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { runCode } from "../src/runner.js";
 import { closeAll, createRoomAsHost, emit, joinAs, once, startServer } from "./helpers.js";
 
 let server;
@@ -95,4 +96,14 @@ test("one run at a time per person", async () => {
   const second = await emit(host.s, "run", { language: "python", code: "print(2)" });
   assert.match(second.error, /still in progress/);
   assert.equal(outputOf(await first), "done");
+});
+
+test("errors show plain file names", async () => {
+  const run = (language, code) => runCode({ language, code });
+  const js = await run("javascript", 'function check() {\n  throw new Error("wrong");\n}\ncheck();');
+  const text = js.lines.map((l) => l.text).join("\n");
+  assert.match(text, /^main\.js:2$/m);
+  assert.match(text, /at check \(main\.js:2:9\)/);
+  assert.doesNotMatch(text, /lcr-|node:internal|Node\.js v/);
+  assert.match((await run("python", "x = 1 / 0")).lines[1].text, /^ {2}File "main\.py", line 1/);
 });

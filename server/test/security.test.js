@@ -73,7 +73,7 @@ describe("search engines", { skip: !isBuilt && "the client is not built" }, () =
     const { res, body } = await get("/room/abcdef1234");
     assert.equal(res.headers.get("x-robots-tag"), "noindex");
     assert.ok(!body.includes("canonical"));
-    assert.ok(body.includes("Join a CodeMeet room"));
+    assert.ok(body.includes("Join a CodeMeet meeting"));
   });
 });
 
@@ -120,7 +120,7 @@ describe("rate limits", () => {
     const s = await connect(strict.url);
     assert.ok((await emit(s, "create-room")).roomId);
     assert.ok((await emit(s, "create-room")).roomId);
-    assert.match((await emit(s, "create-room")).error, /Too many rooms/);
+    assert.match((await emit(s, "create-room")).error, /Too many meetings/);
     s.close();
   });
 });

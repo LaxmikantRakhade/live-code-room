@@ -1,4 +1,4 @@
-// Host-only settings: room limits, editor/viewer roles and removing people.
+// Host-only settings: limits, editor/viewer roles, removing people and ending the meeting.
 import { useEffect, useState } from "react";
 import { request } from "../socket";
 import Icon from "./Icon.jsx";
@@ -27,7 +27,7 @@ export default function HostPanel({ users, settings, limits, onClose }) {
     <div className="overlay" onClick={onClose}>
       <section className="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}>
         <header className="panel-head">
-          <h2 id="settings-title">Room settings</h2>
+          <h2 id="settings-title">Meeting settings</h2>
           <button onClick={onClose} aria-label="Close">
             <Icon name="close" />
           </button>
@@ -59,7 +59,7 @@ export default function HostPanel({ users, settings, limits, onClose }) {
 
         <label className="toggle">
           <input type="checkbox" checked={settings.locked} onChange={(e) => handle("settings", { locked: e.target.checked })} />
-          <span>Lock the room</span>
+          <span>Lock the meeting</span>
         </label>
 
         <label className="toggle">
@@ -124,6 +124,9 @@ export default function HostPanel({ users, settings, limits, onClose }) {
             ))}
           </tbody>
         </table>
+        <button className="danger end-meeting" onClick={() => window.confirm("End the meeting for everyone?") && handle("end-meeting", null)}>
+          End meeting for everyone
+        </button>
       </section>
     </div>
   );

@@ -12,7 +12,7 @@ A room has one main file, named after the language (`main.js`, `main.py`, `main.
 
 | Where | What | How long |
 |---|---|---|
-| Server memory | all files | until the room closes, or one hour after the last person left |
+| Server memory | all files | until the meeting ends, or one hour after the last person left |
 | The host's browser (`localStorage`) | a copy, saved while editing | 30 days, listed on the home page |
 | The computer | downloads, as one file or `<room name>-<date>.zip` | up to the person |
 
@@ -28,9 +28,8 @@ Personal settings live in `localStorage` and never reach the server. Suggestions
 |---|---|---|---|
 | Edit and run code | yes | yes | no |
 | Voice call | yes | yes | no |
-| Timer | yes | yes | no |
 | Chat | yes | yes | yes |
-| Notes, roles, limits | yes | no | no |
+| Notes, roles, limits, meeting time | yes | no | no |
 
 Roles set by the host are remembered per browser. A tab id in `sessionStorage` lets a refreshed tab replace its old connection instead of appearing twice.
 
@@ -40,13 +39,13 @@ Audio goes directly between browsers over WebRTC. The server relays only offers,
 
 Before sending, the microphone passes through RNNoise (WebAssembly in an AudioWorklet), which keeps speech and removes background noise. If it cannot start, the plain microphone is used.
 
-## Timer
+## Meeting time
 
-The server stores the end time and sends the remaining seconds, so different device clocks do not matter.
+A meeting lasts 30, 60, 90 or 120 minutes. The countdown starts when the meeting is created, or at a scheduled time up to seven days ahead. The server sends the remaining time, so different device clocks do not matter. It announces when five minutes are left, and the host can then add 30 minutes, up to two hours in total. At zero, or when the host ends the meeting, it closes for everyone and cannot be opened again; people can still download the files from the page they have open.
 
-A meeting lasts 30, 60, 90 or 120 minutes. It starts when the host presses start, or at a planned time up to seven days ahead. Until a planned start the server sends the notes, code, cursors and output to the host only; guests get a countdown and the chat. At the start they receive the full content in one event. The room announces when five minutes are left and when time is up. The host can add 30 minutes up to the two-hour limit. Two hours after it opened, the room closes for everyone and cannot be opened again; people can still download the files from the page they have open.
+Until a scheduled start the server sends the notes, code, cursors and output to the host only; guests get a countdown and the chat. At the start they receive the full content in one event.
 
-Rooms live in memory, so a planned room is lost when the server restarts or goes to sleep. The host's browser keeps the settings, opening time, plan, notes and files, and restores them when the host opens the link again. The planned time is also part of the invite link, so guests still see the countdown and join as soon as the host is back.
+Meetings live in memory, so a scheduled one is lost when the server restarts or goes to sleep. The host's browser keeps the settings, times, notes and files, and restores them when the host opens the link again. The scheduled time is also part of the invite link, so guests still see the countdown and join as soon as the host is back.
 
 ## Chat
 
@@ -54,7 +53,7 @@ The server keeps the last 200 messages. Poll votes are stored per person, so a r
 
 ## Code runner
 
-Each run gets a temporary folder with the files of the room, is compiled if needed, executed with the given input and removed afterwards. See [SECURITY.md](../SECURITY.md) for its limits.
+Each run gets a temporary folder with the files of the meeting, is compiled if needed, executed with the given input and removed afterwards. At most two programs run at once (`RUNNER_MAX_PARALLEL`), each under its own user and behind a system call filter ([sandbox.c](../server/sandbox/sandbox.c)). The continuous integration builds the image and checks every language and the isolation (`server/test/languages.js`). See [SECURITY.md](../SECURITY.md) for its limits.
 
 ## Scaling
 

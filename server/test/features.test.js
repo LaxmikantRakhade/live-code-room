@@ -144,13 +144,13 @@ describe("code files", () => {
   });
 });
 
-describe("two-hour limit", () => {
-  test("a room closes for everyone and cannot be opened again", async () => {
+describe("end of a meeting", () => {
+  test("it closes for everyone and cannot be opened again", async () => {
     const short = await startServer(4607, { MAX_ROOM_SECONDS: "2" });
     try {
       const h = await createRoomAsHost(short.url);
       const g = await joinAs(short.url, h.roomId, "Guest");
-      assert.ok(h.res.closesIn > 0 && h.res.closesIn <= 2000);
+      assert.ok(h.res.endsIn > 0 && h.res.endsIn <= 2000);
       await Promise.all([once(h.s, "room-closed", undefined, 5000), once(g.s, "room-closed", undefined, 5000)]);
       const again = await joinAs(short.url, h.roomId, "Host", { hostToken: h.hostToken, lastCode: "x" });
       assert.equal(again.code, "ROOM_CLOSED");
@@ -162,9 +162,9 @@ describe("two-hour limit", () => {
 
   test("a restart does not extend the time", async () => {
     const s = await connect(url);
-    const join = (roomId, openedAt) => emit(s, "join-room", { roomId, name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore: { openedAt } });
+    const join = (roomId, openedAt) => emit(s, "join-room", { roomId, name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore: { openedAt, minutes: 120 } });
     const res = await join("restored0004", Date.now() - 90 * 60_000);
-    assert.ok(Math.abs(res.closesIn - 30 * 60_000) < 2000);
+    assert.ok(Math.abs(res.endsIn - 30 * 60_000) < 2000);
     assert.equal((await join("restored0005", Date.now() - 121 * 60_000)).code, "ROOM_CLOSED");
   });
 });

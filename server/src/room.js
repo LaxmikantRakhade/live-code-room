@@ -13,7 +13,7 @@ const { limits } = config;
 export const ROLES = Object.freeze({ HOST: "host", EDITOR: "editor", VIEWER: "viewer" });
 export const MEETING_MINUTES = Object.freeze([30, 60, 90, 120]);
 const EXTEND_MINUTES = 30;
-const WARNING_SECONDS = 5 * 60;
+const WARNING_MS = 5 * 60_000;
 const validMinutes = (minutes) => MEETING_MINUTES.includes(minutes);
 
 const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
@@ -94,14 +94,14 @@ export class Room {
     this.title = "";
     this.stickers = new StickerStore();
     this.chat = new ChatLog((message) => message.image && this.stickers.remove(message.image));
-    this.timer = { duration: 60 * 60, remaining: 60 * 60, running: false, endsAt: null, warned: false };
     this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true, locked: false };
-    /** Planned start of the meeting (epoch ms), or null. The timer starts by itself at that moment. */
+    /** Length of the meeting. The countdown runs from the moment it opens; at the end the room closes. */
+    this.minutes = 60;
+    /** Planned start (epoch ms) while waiting for it, otherwise null. */
     this.startsAt = null;
-    /** When the room opened for everyone; it closes two hours later. Null while waiting for a planned start. */
+    /** When the meeting opened for everyone, or null while waiting for a planned start. */
     this.openedAt = Date.now();
-    this.meetingStarted = false;
-    this.closeWarned = false;
+    this.warned = false;
 
     /** socketId -> public user object */
     this.users = new Map();
@@ -196,7 +196,7 @@ export class Room {
   /** Changes a non-host user's role. Returns an error message, or null on success. */
   setRole(userId, role) {
     const user = this.users.get(userId);
-    if (!user) return "That person is no longer in the room.";
+    if (!user) return "That person is no longer in the meeting.";
     if (user.role === ROLES.HOST) return "The host's role cannot be changed.";
     if (role !== ROLES.EDITOR && role !== ROLES.VIEWER) return "Unknown role.";
     if (user.role === role) return null;
@@ -218,77 +218,70 @@ export class Room {
     if (typeof locked === "boolean") this.settings.locked = locked;
   }
 
-  /** Plans the start of the meeting; `startsAt: null` cancels it. Returns an error message, or null on success. */
+  /** Plans the start, or changes the plan. Returns an error message, or null on success. */
   setSchedule({ startsAt, minutes }) {
-    if (startsAt === null) {
-      this.startsAt = null;
-      this.openedAt ??= Date.now();
-      return null;
-    }
     const ahead = startsAt - Date.now();
     if (!Number.isInteger(startsAt) || ahead <= 0) return "Choose a start time in the future.";
-    if (ahead > limits.maxScheduleAheadMs) return "The meeting can be planned up to 7 days ahead.";
-    if (!validMinutes(minutes)) return "Choose a length of 30, 60, 90 or 120 minutes.";
-    if (this.meetingStarted) return "This meeting has already started. Create a new room for another meeting.";
-    this.timerAction("set", minutes);
+    if (ahead > limits.maxScheduleAheadMs) return "A meeting can be scheduled up to 7 days ahead.";
+    const error = this.setLength(minutes);
+    if (error) return error;
     this.startsAt = startsAt;
     this.openedAt = null;
     return null;
   }
 
-  /** Sets the length without planning a start. Returns an error message, or null on success. */
+  /** Returns an error message, or null on success. */
   setLength(minutes) {
-    return this.timerAction("set", minutes) ? null : "Choose a length of 30, 60, 90 or 120 minutes.";
+    if (!validMinutes(minutes)) return "Choose a length of 30, 60, 90 or 120 minutes.";
+    this.minutes = minutes;
+    return null;
   }
 
-  /** Starts the timer when the planned time has come. Returns true if it did. */
-  startIfDue() {
-    if (!this.startsAt || Date.now() < this.startsAt) return false;
-    this.open();
-    this.timerAction("reset");
-    this.timerAction("start");
-    return true;
-  }
-
-  /** The planned start has come, or the host starts early. */
+  /** Opens the meeting for everyone and starts the countdown. */
   open() {
     this.startsAt = null;
     this.openedAt ??= Date.now();
   }
 
-  get closesAt() {
-    return this.openedAt === null ? null : this.openedAt + limits.maxRoomMs;
+  /** Opens a planned meeting when its time has come. Returns true if it did. */
+  openIfDue() {
+    if (!this.startsAt || Date.now() < this.startsAt) return false;
+    this.open();
+    return true;
   }
 
-  /** Called regularly: "warning" once five minutes before the room closes, "closed" at the end, otherwise null. */
-  closeNotice() {
-    if (this.closesAt === null) return null;
-    const left = this.closesAt - Date.now();
-    if (left <= 0) return "closed";
-    if (left > WARNING_SECONDS * 1000 || this.closeWarned) return null;
-    this.closeWarned = true;
+  /** Adds 30 minutes, up to two hours in total. Returns an error message, or null on success. */
+  extend() {
+    if (this.openedAt === null) return "The meeting has not started yet.";
+    if (this.setLength(this.minutes + EXTEND_MINUTES)) return "A meeting can last up to 2 hours.";
+    this.warned = false;
+    return null;
+  }
+
+  get endsAt() {
+    return this.openedAt === null ? null : this.openedAt + Math.min(this.minutes * 60_000, limits.maxRoomMs);
+  }
+
+  /** Called regularly: "warning" once five minutes before the end, "ended" at the end, otherwise null. */
+  endNotice() {
+    if (this.endsAt === null) return null;
+    const left = this.endsAt - Date.now();
+    if (left <= 0) return "ended";
+    if (left > WARNING_MS || this.warned) return null;
+    this.warned = true;
     return "warning";
   }
 
   /** Brings back what the host's browser remembers after the server lost the room. */
-  restore({ settings, startsAt, minutes, question, language, openedAt, title }) {
+  restore({ settings, startsAt, openedAt, minutes, question, language, title }) {
     this.title = sanitize.title(title);
-    if (Number.isInteger(openedAt) && openedAt < Date.now()) this.openedAt = openedAt;
     this.question = sanitize.text(question, limits.maxQuestionChars);
     if (LANGUAGE_IDS.includes(language)) this.language = language;
     this.updateSettings(settings && typeof settings === "object" ? settings : {});
-    if (!Number.isInteger(startsAt) || !validMinutes(minutes)) return;
-    if (startsAt > Date.now()) {
-      this.setSchedule({ startsAt, minutes });
-      return;
-    }
-    // The meeting began while the server was away: resume with the time that is left.
-    const left = minutes * 60 - Math.round((Date.now() - startsAt) / 1000);
-    if (left <= 0) return;
-    this.timerAction("set", minutes);
-    this.timer.remaining = left;
-    this.openedAt = startsAt;
-    this.timerAction("start");
+    this.minutes = validMinutes(minutes) ? minutes : MEETING_MINUTES.at(-1);
+    if (Number.isInteger(startsAt) && startsAt > Date.now()) this.setSchedule({ startsAt, minutes: this.minutes });
+    // It began before or while the server was away: the countdown continues, it does not start again.
+    else this.openedAt = [openedAt, startsAt].find((t) => Number.isInteger(t) && t <= Date.now()) ?? Date.now();
   }
 
   /** When the editor limit drops, the most recent editors become viewers. Returns the demoted users. */
@@ -310,77 +303,21 @@ export class Room {
     if (session) this.banned.add(session.clientKey);
   }
 
-  timerState() {
-    const t = this.timer;
-    const remaining = t.running ? Math.max(0, Math.round((t.endsAt - Date.now()) / 1000)) : t.remaining;
-    return { duration: t.duration, remaining, running: t.running && remaining > 0 };
-  }
-
-  /** The timer never runs past the moment the room closes. */
-  #endOf(seconds) {
-    return Math.min(Date.now() + seconds * 1000, this.closesAt ?? Infinity);
-  }
-
-  /** Applies a timer action. Returns false when the action is invalid or changes nothing. */
-  timerAction(action, minutes) {
-    const t = this.timer;
-    const now = this.timerState().remaining;
-    if (action === "start" && !t.running && now > 0) {
-      t.running = true;
-      t.endsAt = this.#endOf(now);
-      this.meetingStarted = true;
-    } else if (action === "pause" && t.running) {
-      t.running = false;
-      t.remaining = now;
-      t.endsAt = null;
-    } else if (action === "reset") {
-      t.running = false;
-      t.remaining = t.duration;
-      t.endsAt = null;
-    } else if (action === "extend" && validMinutes(t.duration / 60 + EXTEND_MINUTES)) {
-      const added = EXTEND_MINUTES * 60;
-      // After the end the clock runs again; a paused timer stays paused.
-      const run = t.running || now === 0;
-      t.duration += added;
-      t.remaining = now + added;
-      t.running = run;
-      t.endsAt = run ? this.#endOf(t.remaining) : null;
-    } else if (action === "set" && validMinutes(minutes)) {
-      t.duration = minutes * 60;
-      t.remaining = t.duration;
-      t.running = false;
-      t.endsAt = null;
-    } else {
-      return false;
-    }
-    return true;
-  }
-
-  /** Called regularly: returns "warning" once near the end and "ended" once at the end, otherwise null. */
-  timerNotice() {
-    const t = this.timer;
-    if (!t.running) return null;
-    const { remaining } = this.timerState();
-    if (remaining === 0) {
-      t.running = false;
-      t.remaining = 0;
-      t.endsAt = null;
-      return "ended";
-    }
-    const near = remaining <= WARNING_SECONDS;
-    const notice = near && !t.warned ? "warning" : null;
-    t.warned = near;
-    return notice;
-  }
-
   /** Before a planned meeting starts, only the host may see or change the question and the code. */
   isOpenTo(user) {
     return !!user && (!this.startsAt || user.role === ROLES.HOST);
   }
 
-  /** The planned start. `startsIn` lets clients with a wrong clock count down correctly. */
+  /** Plan and countdown. The "In" values are durations, so devices with a wrong clock still count correctly. */
   schedule() {
-    return { startsAt: this.startsAt, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : null, openedAt: this.openedAt, closesIn: this.closesAt && this.closesAt - Date.now() };
+    const now = Date.now();
+    return {
+      minutes: this.minutes,
+      startsAt: this.startsAt,
+      startsIn: this.startsAt && Math.max(0, this.startsAt - now),
+      openedAt: this.openedAt,
+      endsIn: this.endsAt && Math.max(0, this.endsAt - now),
+    };
   }
 
   content() {
@@ -397,7 +334,6 @@ export class Room {
       users: this.list(),
       ...(open ? this.content() : { yState: EMPTY_DOC, question: "", language: "javascript" }),
       messages: this.chat.messages,
-      timer: this.timerState(),
       settings: this.settings,
       ...this.schedule(),
       limits: { editors: limits.maxEditorsPerRoom, viewers: limits.maxViewersPerRoom },
@@ -418,5 +354,4 @@ export const canEdit = (user) => user?.role === ROLES.HOST || user?.role === ROL
 /** Voice calls are limited to the host and editors. Viewers can neither speak nor listen. */
 export const canCall = canEdit;
 export const canRun = canEdit;
-export const canControlTimer = canEdit;
 export const isHost = (user) => user?.role === ROLES.HOST;

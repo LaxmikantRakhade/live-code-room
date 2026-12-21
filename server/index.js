@@ -41,7 +41,8 @@ httpServer.listen(config.port, () => {
     port: config.port,
     env: process.env.NODE_ENV || "development",
     runnerResourceLimits: runnerInfo.hasPrlimit,
-    runnerSandboxUser: runnerInfo.sandboxed,
+    runnerSeparateUsers: runnerInfo.separateUsers,
+    runnerSystemCallFilter: runnerInfo.filtered,
   });
 });
 

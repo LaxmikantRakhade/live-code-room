@@ -1,11 +1,11 @@
-// Home page: enter a name, then create a room or join one by id or link.
+// Home page: enter a name, then create a meeting or join one by code or link.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { APP_NAME } from "../brand";
 import SavedFiles from "../components/SavedFiles.jsx";
 import ThemeButton from "../components/ThemeButton.jsx";
 import { LengthField, StartField } from "../components/MeetingFields.jsx";
-import { suggestedStart, toInputValue } from "../meeting";
+import { suggestedStart } from "../meeting";
 import { hostTokenKey, request, ROOM_ID_PATTERN, storage } from "../socket";
 
 /** Accepts a bare room id or any URL containing /room/<id>. */
@@ -24,7 +24,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [minutes, setMinutes] = useState(60);
   const [planned, setPlanned] = useState(false);
-  const [start, setStart] = useState(() => toInputValue(suggestedStart()));
+  const [start, setStart] = useState(suggestedStart);
   const [creating, setCreating] = useState(false);
 
   function requireName() {
@@ -41,7 +41,7 @@ export default function Home() {
     e.preventDefault();
     if (!requireName()) return;
     setCreating(true);
-    const res = await request("create-room", { title, minutes, startsAt: planned ? new Date(start).getTime() : undefined });
+    const res = await request("create-room", { title, minutes, startsAt: planned ? start : undefined });
     setCreating(false);
     if (res.error) return setError(res.error);
     storage.set(hostTokenKey(res.roomId), res.hostToken); // proves to the server that this browser is the host
@@ -52,7 +52,7 @@ export default function Home() {
     e.preventDefault();
     if (!requireName()) return;
     const id = parseRoomId(joinInput);
-    if (!id) return setError("Enter a valid room id or paste the room link.");
+    if (!id) return setError("Enter a valid meeting code or paste the meeting link.");
     const query = joinInput.match(/\?at=\d+&len=\d+/)?.[0] || ""; // the planned time in an invite link
     navigate(`/room/${id}${query}`);
   }
@@ -75,7 +75,6 @@ export default function Home() {
             value={name}
             maxLength={24}
             autoComplete="name"
-            placeholder="e.g. Alex"
             onChange={(e) => {
               setName(e.target.value);
               setError("");
@@ -83,36 +82,36 @@ export default function Home() {
           />
 
           <form className="create" onSubmit={createRoom}>
-            <label htmlFor="title">Room name (optional)</label>
+            <label htmlFor="title">Meeting name (optional)</label>
             <input id="title" value={title} maxLength={60} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />
             <LengthField minutes={minutes} onChange={setMinutes} />
             <fieldset className="choices">
               <legend>Start</legend>
               <label>
                 <input type="radio" name="start" checked={!planned} onChange={() => setPlanned(false)} />
-                <span>When I press start</span>
+                <span>Now</span>
               </label>
               <label>
                 <input type="radio" name="start" checked={planned} onChange={() => setPlanned(true)} />
-                <span>At a set time</span>
+                <span>Schedule for later</span>
               </label>
             </fieldset>
             {planned && <StartField value={start} minutes={minutes} onChange={setStart} />}
             <button className="primary" type="submit" disabled={creating}>
-              {creating ? "Creating room..." : planned ? "Create a planned room" : "Create a new room"}
+              {creating ? "Creating..." : planned ? "Schedule meeting" : "Create meeting"}
             </button>
           </form>
 
           <div className="or">
-            <span>or</span>
+            <span>or join a meeting</span>
           </div>
 
           <form onSubmit={joinRoom} className="join">
             <input
               id="join"
-              aria-label="Room id or link"
+              aria-label="Meeting link or code"
               value={joinInput}
-              placeholder="Room id or link"
+              placeholder="Meeting link or code"
               onChange={(e) => {
                 setJoinInput(e.target.value);
                 setError("");

@@ -1,4 +1,5 @@
 // Runs programs with basic and newer language features on a real server: node server/test/languages.js <url>
+// It also checks that programs are isolated from the network and from each other.
 // CI uses it against the Docker image, which contains the compilers of the live site.
 
 import { closeAll, createRoomAsHost, emit, sleep } from "./helpers.js";
@@ -42,5 +43,26 @@ for (const [language, cases] of Object.entries(CASES)) {
     console.log(ok ? "ok  " : "FAIL", language, name, `${res.ms} ms`, ok ? "" : `\n${text}`);
   }
 }
+
+// ---------- isolation ----------
+const python = async (from, code) => (await emit(from.s, "run", { language: "python", code })).lines.map((l) => l.text).join("\n");
+const check = (name, actual, expected) => {
+  if (actual !== expected) failed++;
+  console.log(actual === expected ? "ok  " : "FAIL", name, actual === expected ? "" : `\n${actual}`);
+};
+const attempt = (code) => `try:\n    ${code}\n    print("allowed")\nexcept Exception as e:\n    print("blocked")`;
+await sleep(6000); // let the rate limit recover
+check("no network", await python(host, `import socket\n${attempt('socket.create_connection(("1.1.1.1", 80), 2)')}\n${attempt("socket.socket(socket.AF_INET6)")}`), "blocked\nblocked");
+check("no new namespaces", await python(host, 'import ctypes\nprint(ctypes.CDLL(None).unshare(0x10000000))'), "-1");
+check("the server's environment is hidden", await python(host, attempt('open(f"/proc/{__import__(\'os\').getppid()}/environ").read()')), "blocked");
+const other = await createRoomAsHost(process.argv[2]);
+const [seen] = await Promise.all([
+  python(other, `import glob, time\ntime.sleep(1.5)\nmine = __file__\nfor f in glob.glob("/tmp/lcr-*/*"):\n    if f != mine: print("found", f)\nfor d in glob.glob("/tmp/lcr-*"):\n    if not mine.startswith(d):\n        ${attempt("print(glob.os.listdir(d))").replaceAll("\n", "\n        ")}`),
+  python(host, 'import time\nopen("secret.txt", "w").write("x")\nopen("/tmp/leftover.txt", "w").write("x")\ntime.sleep(4)'),
+]);
+check("programs cannot see each other's files", seen, "blocked");
+await sleep(3000);
+check("nothing is left behind", await python(host, 'import os\nprint(os.path.exists("/tmp/leftover.txt"))'), "False");
+
 closeAll();
 process.exit(failed ? 1 : 0);

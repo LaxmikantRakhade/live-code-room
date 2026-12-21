@@ -11,7 +11,7 @@ export default function PeopleList({ users, me }) {
 
   return (
     <div className="people-list">
-      <ul className={shown.length > 4 ? "users compact" : "users"} aria-label="People in the room">
+      <ul className={shown.length > 4 ? "users compact" : "users"} aria-label="People in the meeting">
         {shown.map((u) => (
           <li key={u.id} style={{ "--c": u.color }} title={`${u.name}: ${ROLE_LABEL[u.role]}`}>
             <i aria-hidden="true">{u.name[0]?.toUpperCase()}</i>

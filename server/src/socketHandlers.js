@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import { config } from "./config.js";
 import { KeyedCounter, socketLimiter } from "./rateLimit.js";
 import { LANGUAGE_IDS, runCode } from "./runner.js";
-import { Room, canCall, canControlTimer, canEdit, canRun, isHost, newRoomId, newSecret, ROLES, cleanProjectFiles, sanitize } from "./room.js";
+import { Room, canCall, canEdit, canRun, isHost, newRoomId, newSecret, ROLES, cleanProjectFiles, sanitize } from "./room.js";
 import { logger } from "./logger.js";
 
 const { limits } = config;
@@ -65,21 +65,21 @@ export function attachSocketHandlers(io, rooms) {
         tabId,
         setTimeout(() => {
           room.pendingLeaves.delete(tabId);
-          if (rooms.get(room.id) === room) systemMessage(room, `${user.name} left the room`);
+          if (rooms.get(room.id) === room) systemMessage(room, `${user.name} left the meeting`);
         }, LEAVE_MESSAGE_DELAY_MS),
       );
     } else {
-      systemMessage(room, `${user.name} left the room`);
+      systemMessage(room, `${user.name} left the meeting`);
     }
   }
 
-  /** Tells everyone about a new plan, or that the meeting is open. Guests then receive what was kept from them. */
-  function sendSchedule(room) {
+  /** Tells everyone about the plan and the countdown. When the meeting opens, guests also receive what was kept from them. */
+  function sendSchedule(room, { opened = false } = {}) {
     const plan = room.schedule();
     for (const user of room.users.values()) {
-      io.to(user.id).emit("schedule", plan.startsAt || isHost(user) ? plan : { ...plan, content: room.content() });
+      io.to(user.id).emit("schedule", opened && !isHost(user) ? { ...plan, content: room.content() } : plan);
     }
-    io.to(room.id).emit("timer", room.timerState());
+    if (opened) systemMessage(room, "The meeting has started");
   }
 
   /** Ends a room for everyone. */
@@ -94,25 +94,13 @@ export function attachSocketHandlers(io, rooms) {
     logger.info("room closed", { roomId: room.id });
   }
 
-  // Start planned meetings on time, announce the end, and close rooms after two hours.
+  // Open planned meetings on time and close meetings at the end.
   const scheduler = setInterval(() => {
     for (const room of rooms.values()) {
-      if (room.startIfDue()) {
-        sendSchedule(room);
-        systemMessage(room, "The meeting has started");
-      }
-      const closing = room.closeNotice();
-      if (closing === "closed") {
-        closeRoom(room);
-        continue;
-      }
-      if (closing === "warning") systemMessage(room, "This room closes in 5 minutes. Download your files if you need them.");
-      const notice = room.timerNotice();
-      if (notice === "warning" && !closing) systemMessage(room, "5 minutes left");
-      if (notice === "ended") {
-        io.to(room.id).emit("timer", room.timerState());
-        systemMessage(room, "Time is up");
-      }
+      if (room.openIfDue()) sendSchedule(room, { opened: true });
+      const notice = room.endNotice();
+      if (notice === "warning") systemMessage(room, "This meeting ends in 5 minutes");
+      if (notice === "ended") closeRoom(room);
     }
   }, 500);
   scheduler.unref();
@@ -202,7 +190,7 @@ export function attachSocketHandlers(io, rooms) {
       if (!ack) return;
       if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
       if (roomCreationsPerIp.get(ip) >= limits.roomCreationsPerIpPerHour) {
-        return reply({ error: "Too many rooms created from your network. Please try again later." });
+        return reply({ error: "Too many meetings created from your network. Please try again later." });
       }
       let roomId = newRoomId();
       while (rooms.has(roomId)) roomId = newRoomId();
@@ -228,7 +216,7 @@ export function attachSocketHandlers(io, rooms) {
       const clientKey = sanitize.token(data.clientKey);
       const tabId = sanitize.token(data.tabId);
       const hostToken = sanitize.token(data.hostToken);
-      if (!roomId) return reply({ error: "That room link is not valid.", code: "INVALID_ROOM" });
+      if (!roomId) return reply({ error: "That meeting link is not valid.", code: "INVALID_ROOM" });
       if (!clientKey) return reply({ error: "Invalid request." });
 
       const ended = { error: "This meeting has ended.", code: "ROOM_CLOSED" };
@@ -238,12 +226,12 @@ export function attachSocketHandlers(io, rooms) {
         // Rooms live in memory. After a server restart the host's browser still holds the host token,
         // so the host can reopen the room (with the code it last saw). Guests have to wait for the host.
         if (!hostToken) {
-          return reply({ error: "This room does not exist or has expired. Ask the host to open it again.", code: "ROOM_NOT_FOUND" });
+          return reply({ error: "This meeting does not exist or has ended. Ask the host to open it again.", code: "ROOM_NOT_FOUND" });
         }
         if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
         target = new Room(roomId, { hostToken, seedCode: typeof data.lastCode === "string" ? data.lastCode : undefined, seedFiles: data.lastFiles });
         if (isObject(data.restore)) target.restore(data.restore);
-        if (target.closeNotice() === "closed") {
+        if (target.endNotice() === "ended") {
           target.destroy();
           closedRooms.set(roomId, Date.now());
           return reply(ended);
@@ -252,11 +240,11 @@ export function attachSocketHandlers(io, rooms) {
         logger.info("room restored by host", { roomId });
       }
 
-      if (target.banned.has(clientKey)) return reply({ error: "The host has removed you from this room.", code: "BANNED" });
+      if (target.banned.has(clientKey)) return reply({ error: "The host has removed you from this meeting.", code: "BANNED" });
 
       const ownsRoom = !!hostToken && target.isHostToken(hostToken);
       if (target.settings.locked && !ownsRoom && !target.members.has(clientKey)) {
-        return reply({ error: "The host has locked this room, so nobody new can join.", code: "ROOM_LOCKED" });
+        return reply({ error: "The host has locked this meeting, so nobody new can join.", code: "ROOM_LOCKED" });
       }
 
       // A page refresh: the old socket of this tab may still be in the room. Replace it silently.
@@ -280,7 +268,7 @@ export function attachSocketHandlers(io, rooms) {
 
       const joinAsHost = ownsRoom && !target.hostOnline();
       const role = target.roleFor(clientKey, joinAsHost);
-      if (!role) return reply({ error: "This room is full.", code: "ROOM_FULL" });
+      if (!role) return reply({ error: "This meeting is full.", code: "ROOM_FULL" });
       const user = target.addUser(socket.id, { name: sanitize.name(data.name), clientKey, tabId, role });
       room = target;
       socket.join(roomId);
@@ -292,7 +280,7 @@ export function attachSocketHandlers(io, rooms) {
       reply({ ...target.snapshot(user), uploadKey: target.sessions.get(socket.id).uploadKey });
       broadcastUsers(target);
       io.to(roomId).emit("settings", target.settings);
-      if (!isRejoin) systemMessage(target, `${user.name} joined the room`);
+      if (!isRejoin) systemMessage(target, `${user.name} joined the meeting`);
     });
 
     on("leave-room", () => leaveCurrentRoom({ announce: true }));
@@ -310,7 +298,7 @@ export function attachSocketHandlers(io, rooms) {
       if (!isBinary(update) || update.length > limits.maxSocketPayloadBytes) return;
       room.docBytes += update.length;
       if (room.docBytes > limits.maxDocBytes) {
-        socket.emit("notice", { text: "This room has reached its size limit, so changes are no longer saved. Download your files and create a new room." });
+        socket.emit("notice", { text: "This meeting has reached its size limit, so changes are no longer saved. Download your files and create a new meeting." });
         return;
       }
       const before = room.code.length;
@@ -348,7 +336,7 @@ export function attachSocketHandlers(io, rooms) {
 
     on("run", async (data, reply, ack) => {
       if (!ack) return;
-      if (!room || !me()) return reply({ error: "You are not in a room." });
+      if (!room || !me()) return reply({ error: "You are not in a meeting." });
       if (!canRun(me())) return reply({ error: "Only the host and editors can run code." });
       if (!room.isOpenTo(me())) return reply({ error: "The meeting has not started yet." });
       if (!isObject(data) || !LANGUAGE_IDS.includes(data.language)) return reply({ error: "Unsupported language." });
@@ -374,7 +362,7 @@ export function attachSocketHandlers(io, rooms) {
       }
     });
 
-    // ---------- chat and timer ----------
+    // ---------- chat ----------
 
     on("chat", (data) => {
       const user = me();
@@ -431,25 +419,12 @@ export function attachSocketHandlers(io, rooms) {
       if (room && user) socket.to(room.id).emit("typing", user.name);
     });
 
-    on("timer", (data) => {
-      if (!room || !canControlTimer(me()) || !room.isOpenTo(me()) || !isObject(data)) return;
-      if (data.action === "extend" && !isHost(me())) return;
-      if (!room.timerAction(data.action, data.minutes)) return;
-      if (data.action === "start" && room.startsAt) {
-        room.open();
-        sendSchedule(room);
-        systemMessage(room, "The meeting has started");
-        return;
-      }
-      io.to(room.id).emit("timer", room.timerState());
-    });
-
     // ---------- voice call (WebRTC signalling only; audio flows peer to peer) ----------
 
     on("call-join", (_data, reply, ack) => {
       if (!ack) return;
       const user = me();
-      if (!room || !user) return reply({ error: "You are not in a room." });
+      if (!room || !user) return reply({ error: "You are not in a meeting." });
       if (!canCall(user)) return reply({ error: "Only the host and editors can join the call." });
       const peers = room.list().filter((u) => u.inCall && u.id !== socket.id).map((u) => u.id);
       const wasInCall = user.inCall;
@@ -505,13 +480,33 @@ export function attachSocketHandlers(io, rooms) {
       reply({ ok: true, settings: r.settings });
     });
 
+    // While a planned meeting has not started, the host can change its time or start it at once.
     on("schedule", (data, reply) => {
       const r = requireHost(reply);
       if (!r || !isObject(data)) return;
-      const error = r.setSchedule(data);
+      if (!r.startsAt) return reply({ error: "This meeting has already started." });
+      if (data.now === true) r.open();
+      const error = data.now === true ? null : r.setSchedule(data);
+      if (error) return reply({ error });
+      sendSchedule(r, { opened: data.now === true });
+      reply({ ok: true });
+    });
+
+    on("extend", (_data, reply) => {
+      const r = requireHost(reply);
+      if (!r) return;
+      const error = r.extend();
       if (error) return reply({ error });
       sendSchedule(r);
+      systemMessage(r, "The host added 30 minutes");
       reply({ ok: true });
+    });
+
+    on("end-meeting", (_data, reply) => {
+      const r = requireHost(reply);
+      if (!r) return;
+      reply({ ok: true });
+      closeRoom(r);
     });
 
     on("set-role", (data, reply) => {
@@ -529,14 +524,14 @@ export function attachSocketHandlers(io, rooms) {
       const r = requireHost(reply);
       if (!r || !isObject(data)) return;
       const target = r.users.get(data.userId);
-      if (!target) return reply({ error: "That person is no longer in the room." });
+      if (!target) return reply({ error: "That person is no longer in the meeting." });
       if (isHost(target)) return reply({ error: "The host cannot be removed." });
       r.ban(target.id);
       removeFromRoom(r, target.id, { announce: false });
       const targetSocket = io.sockets.sockets.get(target.id);
       targetSocket?.leave(r.id);
       targetSocket?.emit("kicked");
-      systemMessage(r, `The host removed ${target.name} from the room`);
+      systemMessage(r, `The host removed ${target.name} from the meeting`);
       reply({ ok: true });
     });
 

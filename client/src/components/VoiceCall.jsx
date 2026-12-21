@@ -427,9 +427,6 @@ export default function VoiceCall({ users, me }) {
             <Icon name="phone" size={16} />
             {joining ? "Opening microphone..." : members.length ? `Join call (${members.length})` : "Start call"}
           </button>
-          <button className="icon-btn" onClick={() => chime(2)} title="Test your speakers" aria-label="Test speakers">
-            <Icon name="speaker" />
-          </button>
         </>
       ) : (
         <>
@@ -454,6 +451,9 @@ export default function VoiceCall({ users, me }) {
               ))}
             </select>
           )}
+          <button className="icon-btn" onClick={() => chime(2)} title="Test your speakers" aria-label="Test speakers">
+            <Icon name="speaker" />
+          </button>
           <button className="end-btn" onClick={leaveCall}>
             Leave call
           </button>

@@ -1,4 +1,4 @@
-// Integration tests for rooms, collaboration, roles, host controls, voice-call permissions, chat and timer.
+// Integration tests for rooms, collaboration, roles, host controls, voice-call permissions, chat and meeting time.
 
 import assert from "node:assert/strict";
 import * as Y from "yjs";
@@ -247,7 +247,7 @@ describe("voice call permissions", () => {
   });
 });
 
-describe("chat and timer", () => {
+describe("chat", () => {
   test("everyone can chat; history is sent to late joiners", async () => {
     const host = await createRoomAsHost(url);
     await emit(host.s, "settings", { maxEditors: 1 });
@@ -259,21 +259,26 @@ describe("chat and timer", () => {
     const late = await joinAs(url, host.roomId, "Late");
     assert.ok(late.res.messages.some((m) => m.text === "hello"));
   });
+});
 
-  test("the timer is controlled by the host and editors only", async () => {
+describe("meeting time", () => {
+  test("the countdown runs from the start and only the host can add time or end the meeting", async () => {
     const host = await createRoomAsHost(url);
-    await emit(host.s, "settings", { maxEditors: 1 });
-    const viewer = await joinAs(url, host.roomId, "Viewer");
-    viewer.s.emit("timer", { action: "start" });
-    assert.equal(await receives(host.s, "timer"), false);
-    const t = once(viewer.s, "timer");
-    host.s.emit("timer", { action: "start" });
-    assert.equal((await t).running, true);
-    const preset = once(viewer.s, "timer");
-    host.s.emit("timer", { action: "set", minutes: 30 });
-    assert.deepEqual(await preset, { duration: 1800, remaining: 1800, running: false });
-    host.s.emit("timer", { action: "set", minutes: 45 });
-    assert.equal(await receives(viewer.s, "timer"), false, "only preset durations are accepted");
+    const editor = await joinAs(url, host.roomId, "Editor");
+    assert.equal(host.res.minutes, 60);
+    assert.ok(host.res.endsIn > 59 * 60_000 && host.res.endsIn <= 60 * 60_000);
+    assert.match((await emit(editor.s, "extend", null)).error, /host/);
+    assert.match((await emit(editor.s, "end-meeting", null)).error, /host/);
+    const longer = once(editor.s, "schedule");
+    await emit(host.s, "extend", null);
+    const next = await longer;
+    assert.equal(next.minutes, 90);
+    assert.equal(next.content, undefined, "the document is not sent again");
+    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 5000, minutes: 30 })).error, /already started/);
+    const closed = once(editor.s, "room-closed");
+    await emit(host.s, "end-meeting", null);
+    await closed;
+    assert.equal((await joinAs(url, host.roomId, "Host", { hostToken: host.hostToken })).code, "ROOM_CLOSED");
   });
 });
 
@@ -293,18 +298,27 @@ describe("locked room", () => {
 });
 
 describe("planned meetings", () => {
-  test("the timer starts by itself at the planned time", async () => {
-    const host = await createRoomAsHost(url);
+  async function planned(data = { minutes: 30, startsAt: Date.now() + 60_000 }) {
+    const { roomId, hostToken } = await emit(await connect(url), "create-room", data);
+    return Object.assign(await joinAs(url, roomId, "Host", { hostToken }), { roomId, hostToken });
+  }
+
+  test("the host can move the start, and the meeting opens by itself", async () => {
+    const host = await planned();
     const guest = await joinAs(url, host.roomId, "Guest");
     assert.match((await emit(guest.s, "schedule", { startsAt: Date.now() + 5000, minutes: 30 })).error, /host/);
+    assert.match((await emit(guest.s, "schedule", { now: true })).error, /host/);
     assert.match((await emit(host.s, "schedule", { startsAt: Date.now() - 5000, minutes: 30 })).error, /future/);
     assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 5000, minutes: 0 })).error, /length/);
     assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 8 * 86_400_000, minutes: 30 })).error, /7 days/);
+    assert.match((await emit(host.s, "extend", null)).error, /not started/);
 
     const startsAt = Date.now() + 1200;
-    const started = once(guest.s, "timer", (t) => t.running);
-    assert.deepEqual(await emit(host.s, "schedule", { startsAt, minutes: 30 }), { ok: true });
-    assert.equal((await started).duration, 1800);
+    const started = once(guest.s, "schedule", (p) => p.startsAt === null);
+    assert.deepEqual(await emit(host.s, "schedule", { startsAt, minutes: 90 }), { ok: true });
+    const { minutes, endsIn } = await started;
+    assert.equal(minutes, 90);
+    assert.ok(endsIn > 89 * 60_000);
     assert.ok(Date.now() >= startsAt);
   });
 
@@ -317,7 +331,7 @@ describe("planned meetings", () => {
     const early = await joinAs(url, roomId, "Early guest");
     assert.equal(early.res.startsAt, startsAt);
     assert.ok(Math.abs(early.res.startsIn - 60_000) < 2000);
-    assert.equal(early.res.timer.duration, 5400);
+    assert.equal(early.res.minutes, 90);
   });
 
   test("before the start only the host sees and changes the notes and code", async () => {
@@ -331,7 +345,7 @@ describe("planned meetings", () => {
     host.text.insert(0, "// prepared\n");
     host.s.emit("language-change", "python");
     await emit(host.s, "run", { language: "javascript", code: "console.log(1)" });
-    guest.s.emit("timer", { action: "start" });
+    guest.s.emit("schedule", { now: true });
     guest.s.emit("question", "hacked");
     guest.s.emit("language-change", "java");
     assert.match((await emit(guest.s, "run", { language: "javascript", code: "1" })).error, /not started/);
@@ -340,31 +354,14 @@ describe("planned meetings", () => {
     assert.equal(other.res.question, "");
 
     const opened = once(guest.s, "schedule", (p) => p.startsAt === null);
-    host.s.emit("timer", { action: "start" });
+    host.s.emit("schedule", { now: true });
     const { content } = await opened;
     assert.equal(content.question, "Secret question");
     assert.equal(content.language, "python");
     const doc = new Y.Doc();
     Y.applyUpdate(doc, new Uint8Array(content.yState));
     assert.match(doc.getText("code").toString(), /^\/\/ prepared/);
-    assert.equal((await joinAs(url, roomId, "Late")).res.timer.running, true);
-  });
-
-  test("only the host can add time", async () => {
-    const host = await createRoomAsHost(url);
-    const editor = await joinAs(url, host.roomId, "Editor");
-    editor.s.emit("timer", { action: "extend" });
-    assert.equal(await receives(host.s, "timer"), false);
-    const longer = once(editor.s, "timer");
-    host.s.emit("timer", { action: "extend" });
-    assert.equal((await longer).duration, 5400);
-  });
-
-  test("a planned meeting can be cancelled", async () => {
-    const host = await createRoomAsHost(url);
-    await emit(host.s, "schedule", { startsAt: Date.now() + 700, minutes: 30 });
-    await emit(host.s, "schedule", { startsAt: null });
-    assert.equal(await receives(host.s, "timer", 1500), false);
+    assert.equal((await joinAs(url, roomId, "Late")).res.startsAt, null);
   });
 
   test("the host's browser restores settings and the running meeting after a restart", async () => {
@@ -373,8 +370,7 @@ describe("planned meetings", () => {
     const res = await emit(s, "join-room", { roomId: "restored0002", name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore });
     assert.deepEqual(res.settings, { maxEditors: 5, maxViewers: 20, allowScreenshots: false, locked: false });
     assert.deepEqual([res.question, res.language], ["Prepared", "python"]);
-    assert.equal(res.timer.running, true);
-    assert.ok(Math.abs(res.timer.remaining - 1200) <= 1);
+    assert.ok(Math.abs(res.endsIn - 1_200_000) < 2000);
   });
 });
 
@@ -389,7 +385,7 @@ describe("robustness", () => {
     s.emit("run", null, () => {});
     s.emit("set-role", null, () => {});
     s.emit("kick", 5, () => {});
-    s.emit("timer", null);
+    s.emit("schedule", null);
     s.emit("signal", { to: { $ne: 1 }, data: null });
     s.emit("create-room");
     await sleep(200);

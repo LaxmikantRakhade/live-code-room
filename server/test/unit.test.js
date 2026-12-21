@@ -38,32 +38,29 @@ describe("Room", () => {
     assert.equal(canCall(undefined), false);
   });
 
-  test("timer actions", () => {
+  test("the countdown starts at once; time can be added up to two hours", () => {
     const room = new Room("aaaaaa", { hostToken: "t" });
-    assert.equal(room.timerAction("pause"), false, "nothing to pause");
-    assert.equal(room.timerAction("start"), true);
-    assert.equal(room.timerState().running, true);
-    for (const minutes of [0, 15, 45, 150, "30", undefined]) assert.equal(room.timerAction("set", minutes), false, String(minutes));
-    assert.equal(room.timerAction("set", 90), true);
-    assert.deepEqual(room.timerState(), { duration: 5400, remaining: 5400, running: false });
-    assert.equal(room.timerAction("extend"), true);
-    assert.deepEqual(room.timerState(), { duration: 7200, remaining: 7200, running: false });
-    assert.equal(room.timerAction("extend"), false, "two hours is the maximum");
+    for (const minutes of [0, 15, 45, 150, "30", undefined]) assert.match(room.setLength(minutes), /length/, String(minutes));
+    assert.equal(room.setLength(90), null);
+    assert.ok(Math.abs(room.schedule().endsIn - 90 * 60_000) < 100);
+    assert.equal(room.extend(), null);
+    assert.ok(Math.abs(room.schedule().endsIn - 120 * 60_000) < 100);
+    assert.match(room.extend(), /2 hours/);
   });
 
-  test("a warning near the end, then one end notice, and more time afterwards", () => {
+  test("a warning five minutes before the end, once, and again after more time", () => {
     const room = new Room("aaaaaa", { hostToken: "t" });
-    room.timerAction("set", 30);
-    room.timerAction("start");
-    assert.equal(room.timerNotice(), null);
-    room.timer.endsAt = Date.now() + 299_000;
-    assert.equal(room.timerNotice(), "warning");
-    assert.equal(room.timerNotice(), null, "only once");
-    room.timer.endsAt = Date.now() - 1;
-    assert.equal(room.timerNotice(), "ended");
-    assert.equal(room.timerNotice(), null, "only once");
-    assert.equal(room.timerAction("extend"), true);
-    assert.deepEqual(room.timerState(), { duration: 3600, remaining: 1800, running: true });
+    room.setLength(30);
+    assert.equal(room.endNotice(), null);
+    room.openedAt = Date.now() - 26 * 60_000;
+    assert.equal(room.endNotice(), "warning");
+    assert.equal(room.endNotice(), null, "only once");
+    room.extend();
+    assert.equal(room.endNotice(), null);
+    room.openedAt = Date.now() - 56 * 60_000;
+    assert.equal(room.endNotice(), "warning");
+    room.openedAt = Date.now() - 60 * 60_000;
+    assert.equal(room.endNotice(), "ended");
   });
 
   test("chat history is capped", () => {

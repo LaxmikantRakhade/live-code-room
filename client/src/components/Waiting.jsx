@@ -1,6 +1,6 @@
 // What people see before a planned meeting starts.
 import { formatCountdown, formatDate, formatTime, useSecondsUntil } from "../meeting";
-import { socket } from "../socket";
+import { request } from "../socket";
 
 /** Guests: a large countdown. `hostAway` means the room is not open on the server yet. */
 export function WaitingRoom({ plan, minutes, hostAway = false }) {
@@ -28,7 +28,7 @@ export function PlannedBar({ plan, onChange }) {
       <span>
         <b>Starts in {formatCountdown(left)}</b> · {formatDate(plan.at)}
       </span>
-      <button onClick={() => socket.emit("timer", { action: "start" })}>Start now</button>
+      <button onClick={() => request("schedule", { now: true })}>Start now</button>
       <button onClick={onChange}>Change time</button>
     </div>
   );

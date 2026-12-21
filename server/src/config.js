@@ -57,8 +57,9 @@ export const config = Object.freeze({
     compileTimeoutMs: int("COMPILE_TIMEOUT_MS", 15_000),
     maxOutputBytes: 64 * 1024,
     maxParallel: int("RUNNER_MAX_PARALLEL", 2),
-    // Numeric uid/gid that untrusted code runs as. Only used when the server itself runs as root (see Dockerfile).
+    // First numeric user id for submitted programs. Only used when the server itself runs as root (see Dockerfile).
     uid: int("RUNNER_UID", 0) || null,
-    gid: int("RUNNER_GID", 0) || null,
+    // Program that applies the system call filter before starting another one (server/sandbox/sandbox.c).
+    filter: process.env.RUNNER_FILTER || null,
   }),
 });

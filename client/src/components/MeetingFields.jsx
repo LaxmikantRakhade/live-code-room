@@ -1,10 +1,10 @@
-// Length and start time inputs, shared by the home page and the meeting time dialog.
-import { formatDate, earliestStart, formatTime, latestStart, LENGTHS } from "../meeting";
+// Duration and start time inputs, shared by the home page and the dialog that changes the time.
+import { dayOf, formatDay, formatTime, LENGTHS, startDays, startTimes } from "../meeting";
 
 export function LengthField({ minutes, onChange }) {
   return (
     <fieldset className="choices">
-      <legend>Meeting length</legend>
+      <legend>Duration</legend>
       {LENGTHS.map(([value, label]) => (
         <label key={value}>
           <input type="radio" name="length" value={value} checked={minutes === value} onChange={() => onChange(value)} />
@@ -15,17 +15,41 @@ export function LengthField({ minutes, onChange }) {
   );
 }
 
+/** `value` is the start as epoch milliseconds. */
 export function StartField({ value, minutes, onChange }) {
-  const start = new Date(value).getTime();
+  const day = dayOf(value);
+  const times = startTimes(day);
+
+  function changeDay(next) {
+    const sameTime = value - day;
+    const options = startTimes(next);
+    onChange(options.find((time) => time - next >= sameTime) ?? options[0]);
+  }
+
   return (
-    <label className="start-field">
-      Start time
-      <input type="datetime-local" value={value} min={earliestStart()} max={latestStart()} onChange={(e) => onChange(e.target.value)} required />
-      {start > 0 && (
-        <small>
-          {formatDate(start)} to {formatTime(start + minutes * 60_000)}
-        </small>
-      )}
-    </label>
+    <div className="start-field">
+      <label>
+        Date
+        <select value={day} onChange={(e) => changeDay(Number(e.target.value))}>
+          {startDays().map((d) => (
+            <option key={d} value={d}>
+              {formatDay(d)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Time
+        <select value={value} onChange={(e) => onChange(Number(e.target.value))}>
+          {!times.includes(value) && <option value={value}>{formatTime(value)}</option>}
+          {times.map((time) => (
+            <option key={time} value={time}>
+              {formatTime(time)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>Ends at {formatTime(value + minutes * 60_000)}</p>
+    </div>
   );
 }

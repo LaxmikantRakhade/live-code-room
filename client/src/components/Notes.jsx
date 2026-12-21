@@ -3,21 +3,25 @@ import { useState } from "react";
 import { socket } from "../socket";
 import Icon from "./Icon.jsx";
 
-export default function Notes({ notes, isHost }) {
+export default function Notes({ notes, isHost, editing, onEditing }) {
   const [open, setOpen] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(notes);
 
-  if (!notes && !isHost) return null;
+  if (!notes && !editing) return null;
 
   function save() {
     socket.emit("question", draft);
-    setEditing(false);
+    onEditing(false);
+  }
+
+  function cancel() {
+    setDraft(notes);
+    onEditing(false);
   }
 
   function startEditing() {
     setDraft(notes);
-    setEditing(true);
+    onEditing(true);
     setOpen(true);
   }
 
@@ -27,7 +31,7 @@ export default function Notes({ notes, isHost }) {
         <button className="q-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={16} /> Notes
         </button>
-        {isHost && !editing && <button onClick={startEditing}>{notes ? "Edit" : "Add notes"}</button>}
+        {isHost && !editing && <button onClick={startEditing}>Edit</button>}
       </div>
       {open && editing && (
         <div className="q-edit">
@@ -36,7 +40,7 @@ export default function Notes({ notes, isHost }) {
             <button className="primary" onClick={save}>
               Save
             </button>
-            <button onClick={() => setEditing(false)}>Cancel</button>
+            <button onClick={cancel}>Cancel</button>
           </div>
         </div>
       )}

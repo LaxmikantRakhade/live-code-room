@@ -22,7 +22,7 @@ export class StickerStore {
     const type = data?.length ? SIGNATURES.find(([, matches]) => matches(data))?.[0] : null;
     if (!type) return { error: "That is not a valid sticker picture." };
     if (this.#bytes + data.length > limits.maxRoomStickerBytes || totalBytes + data.length > limits.maxTotalStickerBytes) {
-      return { error: "There is no space left for new stickers in this room." };
+      return { error: "There is no space left for new stickers in this meeting." };
     }
     const id = crypto.randomBytes(18).toString("base64url"); // unguessable: the link itself is the permission
     this.#items.set(id, { data, type, owner, sent: false, time: Date.now() });

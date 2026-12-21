@@ -66,7 +66,7 @@ export function createApp(rooms) {
     (req, res, next) => {
       const room = rooms.get(req.params.roomId);
       const session = room?.uploader(req.get("x-upload-key"));
-      if (!session) return res.status(403).json({ error: "You are not in this room." });
+      if (!session) return res.status(403).json({ error: "You are not in this meeting." });
       if (!session.mayUpload()) return res.status(429).json({ error: "You are sending stickers too quickly. Try again in a moment." });
       Object.assign(res.locals, { room, session });
       next();
@@ -90,8 +90,8 @@ export function createApp(rooms) {
     // An invite link shows its own title in chats, and rooms stay out of search engines.
     const roomPage = fs
       .readFileSync(path.join(DIST_DIR, "index.html"), "utf8")
-      .replace(/<title>.*?<\/title>/, "<title>CodeMeet room</title>")
-      .replace(/(property="og:title" content=")[^"]*/, "$1Join a CodeMeet room")
+      .replace(/<title>.*?<\/title>/, "<title>CodeMeet meeting</title>")
+      .replace(/(property="og:title" content=")[^"]*/, "$1Join a CodeMeet meeting")
       .replace(/<link rel="canonical"[^>]*>|<meta property="og:url"[^>]*>|<script type="application\/ld\+json">[\s\S]*?<\/script>/g, "")
       .replace(/<h1>.*?<\/h1>/, "")
       .replace(/<footer.*?<\/footer>/, "");

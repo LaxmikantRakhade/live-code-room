@@ -12,7 +12,7 @@ for (const event of ["pointermove", "pointerdown", "keydown"]) window.addEventLi
 export default function App() {
   return (
     <BrowserRouter>
-      <Suspense fallback={<p className="home muted">Loading the room...</p>}>
+      <Suspense fallback={<p className="home muted">Loading...</p>}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/room/:roomId" element={<Room />} />

@@ -10,7 +10,7 @@ export default function SavedFiles() {
   if (!meetings.length) return null;
 
   function remove({ roomId }) {
-    if (!window.confirm("Delete the saved files of this room from this browser?")) return;
+    if (!window.confirm("Delete the saved files of this meeting from this browser?")) return;
     removeDraft(roomId);
     setMeetings(savedMeetings());
   }

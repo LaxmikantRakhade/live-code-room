@@ -1,4 +1,4 @@
-// Room page: notes, files, editor, output, chat, voice call and timer.
+// Room page: notes, files, editor, output, chat, voice call and countdown.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import monaco from "../monaco";
@@ -8,7 +8,7 @@ import { createCollab } from "../collab";
 import { APP_NAME } from "../brand";
 import { draftFiles, readDraft, savedMeetings, saveDraft } from "../drafts";
 import { applyFix, attachEditorHelp, clearProblems, goToProblem, listProblems, onProblemsChange, showProblems, trackProblems } from "../editorHelp";
-import { formatTime, inviteLink, planFromLink } from "../meeting";
+import { inviteLink, planFromLink } from "../meeting";
 import { canRunFile, downloadFiles, languageOf, MAIN, MAX_FILES, MAX_TOTAL_CHARS } from "../project";
 import { editorOptions, editorTheme, indentSize, useSettings } from "../settings";
 import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tabId } from "../socket";
@@ -86,10 +86,11 @@ export default function Room() {
   const [files, setFiles] = useState([{ id: MAIN, name: "main.js" }]);
   const [activeId, setActiveId] = useState(MAIN);
   const [messages, setMessages] = useState([]);
-  const [timer, setTimer] = useState(null);
+  const [minutes, setMinutes] = useState(60);
+  const [editingNotes, setEditingNotes] = useState(false);
   const [plan, setPlan] = useState(null); // planned start: { at, local } where local is on this device's clock
   const [openedAt, setOpenedAt] = useState(null);
-  const [closesAt, setClosesAt] = useState(null); // on this device's clock
+  const [endsAt, setEndsAt] = useState(null); // on this device's clock
   const [output, setOutput] = useState(null);
   const [problems, setProblems] = useState([]);
   const [showChat, setShowChat] = useState(true);
@@ -108,12 +109,11 @@ export default function Room() {
   useEffect(() => {
     if (!name || !validRoom) return;
 
-    const onTimer = (t) => setTimer({ ...t, localEnds: Date.now() + t.remaining * 1000 });
-
     const onPlan = (next) => {
       setPlan(next.startsAt ? { at: next.startsAt, local: Date.now() + next.startsIn } : null);
       setOpenedAt(next.openedAt);
-      setClosesAt(next.closesIn === null ? null : Date.now() + next.closesIn);
+      setMinutes(next.minutes);
+      setEndsAt(next.endsIn === null ? null : Date.now() + next.endsIn);
     };
     const openDocument = (yState) => {
       collabRef.current?.destroy();
@@ -150,7 +150,6 @@ export default function Room() {
       setNotes(res.question || "");
       setTitle(res.title);
       setUploadKey(res.uploadKey);
-      onTimer(res.timer);
       onPlan(res);
       openDocument(res.yState);
       setJoined(true);
@@ -169,7 +168,7 @@ export default function Room() {
       openDocument(next.content.yState);
     };
     const onRunStart = ({ by }) => setOutput({ pending: true, by, lines: [] });
-    const onKicked = () => setError({ message: "The host removed you from this room.", code: "BANNED" });
+    const onKicked = () => setError({ message: "The host removed you from this meeting.", code: "BANNED" });
     const onClosed = () => setError({ message: "This meeting has ended.", code: "ROOM_CLOSED" });
     const onNotice = ({ text }) => setNotice(text);
     const onFatal = ({ message }) => setError({ message, code: "FATAL" });
@@ -182,7 +181,6 @@ export default function Room() {
     socket.on("chat", onChat);
     socket.on("chat-update", onChatUpdate);
     socket.on("chat-read", onChatRead);
-    socket.on("timer", onTimer);
     socket.on("schedule", onSchedule);
     socket.on("run-start", onRunStart);
     socket.on("run-output", setOutput);
@@ -201,7 +199,6 @@ export default function Room() {
       socket.off("chat", onChat);
       socket.off("chat-update", onChatUpdate);
       socket.off("chat-read", onChatRead);
-      socket.off("timer", onTimer);
       socket.off("schedule", onSchedule);
       socket.off("run-start", onRunStart);
       socket.off("run-output", setOutput);
@@ -277,14 +274,9 @@ export default function Room() {
   }, [collab, everyone, editors, myId, canEdit]);
 
   useEffect(() => {
-    if (!isHost || !settings || !timer) return;
-    const saved = readRestore(roomId);
-    const next = { ...saved, settings, openedAt: openedAt ?? undefined };
-    if (plan) Object.assign(next, { startsAt: plan.at, minutes: timer.duration / 60 });
-    else if (saved.startsAt > Date.now() + 2000) delete next.startsAt; // cancelled, or started by hand
-    else if (timer.running) next.minutes = timer.duration / 60; // the host added time
-    storage.set(restoreKey(roomId), JSON.stringify(next));
-  }, [isHost, settings, plan, timer, openedAt, roomId]);
+    if (!isHost || !settings) return;
+    storage.set(restoreKey(roomId), JSON.stringify({ settings, minutes, startsAt: plan?.at, openedAt: openedAt ?? undefined }));
+  }, [isHost, settings, plan, minutes, openedAt, roomId]);
 
   // The host's browser keeps a copy of the notes and files.
   useEffect(() => {
@@ -433,14 +425,14 @@ export default function Room() {
     const existing = collab.readFiles(language);
     const size = existing.slice(1).reduce((n, f) => n + f.code.length, code.length);
     if (existing.length > MAX_FILES || size > MAX_TOTAL_CHARS) {
-      setNotice(existing.length > MAX_FILES ? `A room can have ${MAX_FILES + 1} files.` : "The files of this room are too large.");
+      setNotice(existing.length > MAX_FILES ? `A meeting can have ${MAX_FILES + 1} files.` : "The files of this meeting are too large.");
       return false;
     }
     setActiveId(collab.addFile(fileName, code));
     return true;
   }
 
-  function openAsMain(next, code) {
+  function openAsMain(next, code = TEMPLATES[next]) {
     if (!isTemplate(collab.textOf(MAIN).toString()) && !window.confirm(`Replace ${files[0].name} for everyone?`)) return;
     shareLanguage(next);
     collab.replaceMain(code);
@@ -470,7 +462,7 @@ export default function Room() {
   }
 
   async function copyLink() {
-    const link = inviteLink(roomId, plan, timer.duration / 60);
+    const link = inviteLink(roomId, plan, minutes);
     try {
       await navigator.clipboard.writeText(link);
       setCopied(true);
@@ -503,8 +495,8 @@ export default function Room() {
     return (
       <main className="home">
         <div className="card">
-          <h2>Invalid room link</h2>
-          <p className="muted">Check the link, or create a new room.</p>
+          <h2>Invalid meeting link</h2>
+          <p className="muted">Check the link, or create a new meeting.</p>
           <button className="primary" onClick={() => navigate("/")}>
             Go to the home page
           </button>
@@ -518,12 +510,12 @@ export default function Room() {
       <main className="home">
         <form className="card" onSubmit={saveName}>
           <h2>
-            Join room <code>{roomId}</code>
+            Join meeting <code>{roomId}</code>
           </h2>
           <label htmlFor="name">Your name</label>
-          <input id="name" autoFocus maxLength={24} autoComplete="name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="e.g. Sam" />
+          <input id="name" autoFocus maxLength={24} autoComplete="name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
           <button className="primary" type="submit" disabled={!nameInput.trim()}>
-            Join room
+            Join meeting
           </button>
         </form>
       </main>
@@ -550,7 +542,7 @@ export default function Room() {
                 Download files
               </button>
             )}
-            <button onClick={() => navigate("/")}>Create a new room</button>
+            <button onClick={() => navigate("/")}>Create a new meeting</button>
           </div>
         </div>
       </main>
@@ -562,7 +554,7 @@ export default function Room() {
     return (
       <main className="home">
         <div className="card">
-          <h2>Could not join the room</h2>
+          <h2>Could not join the meeting</h2>
           <p className="error" role="alert">
             {error.message}
           </p>
@@ -600,7 +592,7 @@ export default function Room() {
         <div className="roominfo">
           <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
           {title && <b className="room-title">{title}</b>}
-          <code title="Room id">{roomId}</code>
+          <code title="Meeting code">{roomId}</code>
           <button onClick={copyLink} title="Copy the invite link">
             <Icon name={copied ? "check" : "link"} size={16} />
             {copied ? "Copied" : "Copy link"}
@@ -608,7 +600,7 @@ export default function Room() {
         </div>
         <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
-        {timer && <Timer timer={timer} closing={closesAt ? `Room closes at ${formatTime(closesAt)}` : undefined} canControl={canEdit} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
+        {endsAt && <Timer endsAt={endsAt} minutes={minutes} isHost={isHost} />}
         <div className="icon-group">
           <button className="icon-btn" onClick={() => setShowChat(!showChat)} aria-pressed={showChat} aria-label={showChat ? "Hide chat" : `Show chat${unread ? `, ${unread} new` : ""}`} title={showChat ? "Hide chat" : "Show chat"}>
             <Icon name="chat" />
@@ -622,24 +614,24 @@ export default function Room() {
         {isHost && (
           <button className="settings-btn" onClick={() => setShowSettings(true)}>
             <Icon name="sliders" size={16} />
-            Room settings
+            Meeting settings
           </button>
         )}
-        <button className="leave" onClick={() => navigate("/")} title="Leave the room">
+        <button className="leave" onClick={() => navigate("/")} title="Leave the meeting">
           <Icon name="exit" size={16} />
           <span>Leave</span>
         </button>
       </header>
       {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
-      {showSchedule && isHost && timer && <MeetingSchedule plan={plan} timer={timer} closesAt={closesAt} onClose={() => setShowSchedule(false)} />}
+      {showSchedule && isHost && plan && <MeetingSchedule plan={plan} minutes={minutes} onClose={() => setShowSchedule(false)} />}
       {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} onClose={() => setShowSettings(false)} />}
 
       {plan && isHost && <PlannedBar plan={plan} onChange={() => setShowSchedule(true)} />}
 
       <main className={showChat ? "workspace" : "workspace no-chat"}>
-        {waiting && <WaitingRoom plan={plan} minutes={timer.duration / 60} />}
+        {waiting && <WaitingRoom plan={plan} minutes={minutes} />}
         <div className="editor-col" inert={waiting}>
-          <Notes notes={notes} isHost={isHost} />
+          <Notes notes={notes} isHost={isHost} editing={editingNotes} onEditing={setEditingNotes} />
           <FileTabs
             files={files}
             activeId={active.id}
@@ -663,11 +655,17 @@ export default function Room() {
               </select>
             )}
             <span className={canEdit ? "hint" : "hint viewonly"}>{!canEdit && "View only"}</span>
+            {isHost && !notes && !editingNotes && (
+              <button onClick={() => setEditingNotes(true)} aria-label="Add notes" title="Add notes">
+                <Icon name="note" size={16} />
+                <span className="wide-only">Add notes</span>
+              </button>
+            )}
             <button className="icon-btn" onClick={copyCode} aria-label="Copy code" title="Copy code">
               <Icon name="copy" />
             </button>
             {canEdit && (
-              <button className="run" onClick={run} disabled={running || !joined || !connected || !canRunFile(active.name)} title="Ctrl/Cmd + Enter">
+              <button className="run" onClick={run} disabled={running || !joined || !connected || !canRunFile(active.name)} title={canRunFile(active.name) ? `Run ${active.name} (Ctrl/Cmd + Enter)` : "This type of file cannot be run"}>
                 <Icon name="play" size={15} />
                 {running ? "Running..." : "Run"}
               </button>

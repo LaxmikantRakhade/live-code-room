@@ -2,9 +2,9 @@
 import { useEffect, useState } from "react";
 
 export const LENGTHS = [
-  [30, "30 minutes"],
+  [30, "30 min"],
   [60, "1 hour"],
-  [90, "1 hour 30 minutes"],
+  [90, "1.5 hours"],
   [120, "2 hours"],
 ];
 export const MAX_MINUTES = 120;
@@ -24,16 +24,37 @@ export function formatCountdown(seconds) {
 export const formatDate = (ms) => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 export const formatTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-/** Value for a datetime-local input, in the local time zone. */
-export function toInputValue(ms) {
-  const d = new Date(ms);
-  return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-export const earliestStart = () => toInputValue(Date.now());
-export const latestStart = () => toInputValue(Date.now() + MAX_AHEAD_MS);
+const STEP_MINUTES = 15;
 
-/** The next quarter of an hour that is at least ten minutes away. */
-export const suggestedStart = () => Math.ceil((Date.now() + 10 * 60_000) / 900_000) * 900_000;
+/** Midnight of today and the next days, as long as a meeting can still be scheduled then. */
+export function startDays() {
+  const today = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i).getTime());
+  return days.filter((day) => startTimes(day).length);
+}
+
+/** All quarters of an hour of a day that are still ahead. */
+export function startTimes(day) {
+  const d = new Date(day);
+  const times = Array.from({ length: (24 * 60) / STEP_MINUTES }, (_, i) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, i * STEP_MINUTES).getTime());
+  return times.filter((time) => time > Date.now() + 60_000);
+}
+
+export const dayOf = (ms) => new Date(ms).setHours(0, 0, 0, 0);
+
+export function formatDay(day) {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (day === dayOf(Date.now())) return "Today";
+  if (day === dayOf(tomorrow)) return "Tomorrow";
+  return new Date(day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
+}
+
+/** The next time that leaves a few minutes to invite people. */
+export function suggestedStart() {
+  const times = startDays().slice(0, 2).flatMap(startTimes);
+  return times.find((time) => time > Date.now() + 10 * 60_000);
+}
 
 /** The planned time is part of the link, so guests see it even while the server has no open room. */
 export function inviteLink(roomId, plan, minutes) {
