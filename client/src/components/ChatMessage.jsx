@@ -1,6 +1,8 @@
 import { isOnlyEmoji, QUICK_REACTIONS } from "../emoji";
 import RichText from "./RichText.jsx";
 
+const ROLE_LABEL = { host: "Host", editor: "Editor" };
+
 const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function Ticks({ message, others }) {
@@ -36,10 +38,12 @@ function Reactions({ reactions, myUid, onReact }) {
 
 export default function ChatMessage({ message, me, others, reacting, onToggleReacting, onReact, onMoreEmoji, onReply, onEdit, onDelete, onJump }) {
   const mine = message.from === me?.uid;
+  const roleLabel = ROLE_LABEL[message.role]; // the role when the message was sent
+  const className = ["msg", mine && "mine", roleLabel && `from-${message.role}`].filter(Boolean).join(" ");
 
   if (message.deleted) {
     return (
-      <li id={`msg-${message.id}`} className={`msg ${mine ? "mine" : ""}`}>
+      <li id={`msg-${message.id}`} className={className}>
         <span className="who" style={{ color: message.color }}>
           {message.name}
         </span>
@@ -49,10 +53,11 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
   }
 
   return (
-    <li id={`msg-${message.id}`} className={`msg ${mine ? "mine" : ""}`}>
+    <li id={`msg-${message.id}`} className={className}>
       <div className="msg-head">
         <span className="who" style={{ color: message.color }}>
           {message.name}
+          {roleLabel && <span className={`badge ${message.role}`}>{roleLabel}</span>}
         </span>
         <span className="when">
           {formatTime(message.time)}

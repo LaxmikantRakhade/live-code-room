@@ -78,3 +78,11 @@ test("read receipts are shared and cannot go beyond the last message", async () 
   guest.s.emit("chat-read", 1);
   assert.equal(await receives(host.s, "chat-read"), false);
 });
+
+test("messages carry the sender's role at the time of sending", async () => {
+  assert.equal((await send(host, guest, "from the host")).role, "host");
+  assert.equal((await send(guest, host, "from an editor")).role, "editor");
+  host.s.emit("set-role", { userId: guest.me.id, role: "viewer" });
+  await once(guest.s, "users", (list) => list.some((u) => u.id === guest.me.id && u.role === "viewer"));
+  assert.equal((await send(guest, host, "from a viewer")).role, "viewer");
+});

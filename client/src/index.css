@@ -237,3 +237,8 @@ button.danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }
   .msg-actions { position: absolute; right: 8px; bottom: -11px; z-index: 1; margin: 0; padding: 1px 9px; background: #232736; border: 1px solid var(--line); border-radius: 99px; pointer-events: none; }
   .msg:hover .msg-actions, .msg:focus-within .msg-actions { pointer-events: auto; }
 }
+
+/* messages from the host and editors stand out from viewers */
+.msg.from-host { background: #33260d; border-color: #a16207; box-shadow: inset 3px 0 0 #fbbf24; }
+.msg.from-editor { background: #0f2a22; border-color: #1f6b50; box-shadow: inset 3px 0 0 #34d399; }
+.badge.editor { background: #14532d; color: #bbf7d0; }

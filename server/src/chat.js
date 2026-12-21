@@ -37,7 +37,7 @@ export class ChatLog {
     if (!text) return null;
     const original = this.#find(data?.replyTo);
     const replyTo = original ? { id: original.id, name: original.name, text: original.text.slice(0, QUOTE_CHARS) } : null;
-    return this.#push({ from: user.uid, name: user.name, color: user.color, text, replyTo, reactions: {} });
+    return this.#push({ from: user.uid, name: user.name, color: user.color, role: user.role, text, replyTo, reactions: {} });
   }
 
   /** One reaction per person: the same emoji again removes it, another one replaces it. */
