@@ -1,31 +1,42 @@
-// Run ka output + Input (stdin) box
-const LABEL = { javascript: "JavaScript", python: "Python", c: "C", cpp: "C++", java: "Java" };
+// Program output (shared with the room) and the program input box.
+const LANGUAGE_LABEL = { javascript: "JavaScript", python: "Python", c: "C", cpp: "C++", java: "Java" };
 
-export default function Output({ output, onClear, stdin, setStdin }) {
-  const ok = output && !output.pending && !output.lines.some((l) => l.type === "error"); // koi error nahi
+export default function Output({ output, onClear, stdin, setStdin, canRun }) {
+  const finished = output && !output.pending;
+  const succeeded = finished && output.exitCode === 0 && !output.lines.some((l) => l.type === "error");
+
   return (
     <div className="output">
       <div className="output-pane">
         <div className="output-head">
           <b>Output</b>
           <span className="muted">
-            {output?.pending && `${output.by || "Koi"} ne Run dabaya, chal raha hai...`}
-            {output && !output.pending && `${output.by ? `${output.by} · ` : ""}${LABEL[output.language] || ""} · ${output.ms} ms`}
+            {output?.pending && `${output.by || "Someone"} is running the code...`}
+            {finished && [output.by, LANGUAGE_LABEL[output.language], `${output.ms} ms`].filter(Boolean).join(" · ")}
           </span>
-          {ok && <span className="ok-badge">✓ Success</span>}
-          {output && !output.pending && <button onClick={onClear}>Clear</button>}
+          {succeeded && <span className="ok-badge">Success</span>}
+          {finished && <button onClick={onClear}>Clear</button>}
         </div>
-        <pre>
-          {!output && <span className="muted">Run dabao, output yahan aayega</span>}
-          {output?.pending && <span className="muted">⏳ Compile + run ho raha hai...</span>}
-          {output && !output.pending && output.lines.length === 0 && <span className="muted">(koi output nahi)</span>}
-          {output?.lines.map((l, i) => <div key={i} className={l.type}>{l.text}</div>)} {/* error laal, warn peela */}
+        <pre aria-live="polite">
+          {!output && <span className="muted">{canRun ? "Press Run to see the output here." : "Output from the host and editors appears here."}</span>}
+          {output?.pending && <span className="muted">Compiling and running...</span>}
+          {finished && output.lines.length === 0 && <span className="muted">(no output)</span>}
+          {output?.lines.map((line, i) => (
+            <div key={i} className={line.type}>
+              {line.text}
+            </div>
+          ))}
         </pre>
       </div>
-      <div className="input-pane">
-        <label htmlFor="stdin" className="output-head"><b>Input</b><span className="muted">scanf / input() / Scanner</span></label>
-        <textarea id="stdin" value={stdin} onChange={(e) => setStdin(e.target.value)} placeholder={"Program ka input yahan\ne.g.\n4 5"} spellCheck={false} />
-      </div>
+      {canRun && (
+        <div className="input-pane">
+          <label htmlFor="stdin" className="output-head">
+            <b>Input</b>
+            <span className="muted">stdin</span>
+          </label>
+          <textarea id="stdin" value={stdin} onChange={(e) => setStdin(e.target.value)} placeholder={"Program input, e.g.\n4 5"} spellCheck={false} maxLength={10000} />
+        </div>
+      )}
     </div>
   );
 }

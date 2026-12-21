@@ -1,175 +1,301 @@
-// Poore server ke tests: npm test
-import { test, before, after } from "node:test";
+// Integration tests for rooms, collaboration, roles, host controls, voice-call permissions, chat and timer.
+
 import assert from "node:assert/strict";
-import * as Y from "yjs";
-import { startServer, user, emit, once, sleep, newRoom, connect, closeAll } from "./helpers.js";
+import { after, before, describe, test } from "node:test";
+import { closeAll, connect, createRoomAsHost, emit, joinAs, once, receives, sleep, startServer } from "./helpers.js";
 
 let server;
-before(async () => { server = await startServer(); });
-after(() => { closeAll(); server.kill(); });
-
-test("room banana, host token wala host banta hai", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "tok1" });
-  const guest = await user(room, "Guest");
-  assert.equal(host.res.me.isHost, true);
-  assert.equal(guest.res.me.isHost, false);
-  assert.ok(host.text.toString().includes("twoSum"), "starter code mila");
-  host.s.close(); guest.s.close();
+let url;
+before(async () => {
+  server = await startServer(4601);
+  url = server.url;
+});
+after(() => {
+  closeAll();
+  server.proc.kill();
 });
 
-test("naya room starter code ke saath (khaali lastCode se bhi)", async () => {
-  const room = newRoom();
-  const s = await connect();
-  const res = await emit(s, "join-room", { roomId: room, name: "A", key: "kA", tab: "tA", lastCode: "" });
-  const doc = new Y.Doc(); Y.applyUpdate(doc, new Uint8Array(res.yState));
-  assert.match(doc.getText("code").toString(), /swagat/);
-  s.close();
+describe("rooms", () => {
+  test("the creator becomes host and guests become editors", async () => {
+    const host = await createRoomAsHost(url);
+    const guest = await joinAs(url, host.roomId, "Guest");
+    assert.equal(host.me.role, "host");
+    assert.equal(guest.me.role, "editor");
+    assert.match(host.roomId, /^[a-z0-9]{10}$/);
+    assert.ok(host.text.toString().includes("twoSum"), "new rooms start with the starter code");
+  });
+
+  test("joining a room that does not exist fails without the host token", async () => {
+    const res = await joinAs(url, "doesnotexist1", "Guest");
+    assert.equal(res.code, "ROOM_NOT_FOUND");
+  });
+
+  test("the host can reopen a room after a restart, with the code it last saw", async () => {
+    const res = await joinAs(url, "restored0001", "Host", { hostToken: "a-valid-host-token-123", lastCode: "print('kept')" });
+    assert.equal(res.me.role, "host");
+    assert.equal(res.text.toString(), "print('kept')");
+  });
+
+  test("a wrong host token does not grant host rights", async () => {
+    const host = await createRoomAsHost(url);
+    host.s.close();
+    await sleep(100);
+    const impostor = await joinAs(url, host.roomId, "Impostor", { hostToken: "forged-token-forged-token" });
+    assert.equal(impostor.me.role, "editor");
+  });
+
+  test("only one tab at a time is host", async () => {
+    const host = await createRoomAsHost(url);
+    const secondTab = await joinAs(url, host.roomId, "Host", { hostToken: host.hostToken });
+    assert.equal(secondTab.me.role, "editor");
+  });
+
+  test("invalid room ids are rejected", async () => {
+    for (const roomId of ["", "UPPER", "../etc", "a".repeat(40), 42, null]) {
+      const s = await connect(url);
+      const res = await emit(s, "join-room", { roomId, name: "X", clientKey: "client-key-123" });
+      assert.ok(res.error, `rejected ${JSON.stringify(roomId)}`);
+    }
+  });
+
+  test("names are trimmed, stripped of control characters and length-limited", async () => {
+    const host = await createRoomAsHost(url);
+    const guest = await joinAs(url, host.roomId, "  Ann\u202e\u0007ie   with   a very very long name indeed  ");
+    assert.equal(guest.me.name, "Annie with a very very l");
+  });
+
+  test("a page refresh in the same tab does not create a duplicate user", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxPeople: 2 });
+    const first = await joinAs(url, host.roomId, "A", { tabId: "tab-refresh-test" });
+    for (let i = 0; i < 4; i++) {
+      const again = await joinAs(url, host.roomId, "A", { tabId: "tab-refresh-test", clientKey: first.clientKey });
+      assert.equal(again.error, undefined);
+    }
+    await sleep(100);
+    assert.equal(host.users.length, 2);
+  });
+
+  test("people limit: 10 by default, the 11th is refused", async () => {
+    const host = await createRoomAsHost(url);
+    for (let i = 1; i < 10; i++) await joinAs(url, host.roomId, `U${i}`);
+    await sleep(100);
+    assert.equal(host.users.length, 10);
+    assert.equal(host.users.filter((u) => u.role !== "viewer").length, 5, "host + 4 editors");
+    const extra = await joinAs(url, host.roomId, "Extra");
+    assert.equal(extra.code, "ROOM_FULL");
+  });
 });
 
-test("do log ek saath type karein to dono ka text bachta hai (Yjs)", async () => {
-  const room = newRoom();
-  const a = await user(room, "A", { hostToken: "t" });
-  const b = await user(room, "B");
-  a.text.delete(0, a.text.length); await sleep(150);
-  a.text.insert(0, "AAA"); b.text.insert(0, "BBB"); // dono ek hi waqt
-  await sleep(300);
-  assert.equal(a.text.toString(), b.text.toString(), "dono ke paas same code");
-  assert.ok(a.text.toString().includes("AAA") && a.text.toString().includes("BBB"), "kisi ka text nahi mita");
-  const late = await user(room, "Late"); // baad me aane wale ko bhi wahi
-  assert.equal(late.text.toString(), a.text.toString());
-  [a, b, late].forEach((u) => u.s.close());
+describe("collaborative editing", () => {
+  test("concurrent edits merge without losing text, and late joiners get the same document", async () => {
+    const a = await createRoomAsHost(url, "A");
+    const b = await joinAs(url, a.roomId, "B");
+    a.text.delete(0, a.text.length);
+    await sleep(150);
+    a.text.insert(0, "AAA");
+    b.text.insert(0, "BBB");
+    await sleep(300);
+    assert.equal(a.text.toString(), b.text.toString());
+    assert.ok(a.text.toString().includes("AAA") && a.text.toString().includes("BBB"));
+    const late = await joinAs(url, a.roomId, "Late");
+    assert.equal(late.text.toString(), a.text.toString());
+  });
+
+  test("edits from viewers are ignored by the server", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 1 });
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    assert.equal(viewer.me.role, "viewer");
+    viewer.text.insert(0, "HACK");
+    await sleep(250);
+    assert.ok(!host.text.toString().includes("HACK"));
+    const late = await joinAs(url, host.roomId, "Late");
+    assert.ok(!late.text.toString().includes("HACK"), "the server copy was not changed either");
+  });
+
+  test("viewers cannot change the language", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 1 });
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    viewer.s.emit("language-change", "python");
+    assert.equal(await receives(host.s, "language-change"), false);
+    const editor = host; // the host can
+    const seen = once(viewer.s, "language-change");
+    editor.s.emit("language-change", "python");
+    assert.equal(await seen, "python");
+  });
 });
 
-test("viewer ka code change server nahi maanta", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  await emit(host.s, "settings", { maxParticipants: 1 });
-  const v = await user(room, "Viewer");
-  assert.equal(v.res.me.participant, false);
-  v.text.insert(0, "HACK"); await sleep(250);
-  assert.ok(!host.text.toString().includes("HACK"));
-  host.s.close(); v.s.close();
+describe("host controls", () => {
+  test("roles, editor limit, kick and ban", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 2 });
+    const a = await joinAs(url, host.roomId, "A");
+    const b = await joinAs(url, host.roomId, "B");
+    assert.equal(a.me.role, "editor");
+    assert.equal(b.me.role, "viewer", "the editor limit is full");
+
+    const refused = await emit(host.s, "set-role", { userId: b.me.id, role: "editor" });
+    assert.match(refused.error, /limit/);
+    await emit(host.s, "set-role", { userId: a.me.id, role: "viewer" });
+    assert.deepEqual(await emit(host.s, "set-role", { userId: b.me.id, role: "editor" }), { ok: true });
+
+    assert.match((await emit(a.s, "settings", { maxPeople: 2 })).error, /host/);
+    assert.match((await emit(a.s, "kick", { userId: b.me.id })).error, /host/);
+    assert.match((await emit(host.s, "set-role", { userId: host.me.id, role: "viewer" })).error, /host/);
+
+    const kicked = once(a.s, "kicked");
+    assert.deepEqual(await emit(host.s, "kick", { userId: a.me.id }), { ok: true });
+    await kicked;
+    const again = await joinAs(url, host.roomId, "A", { clientKey: a.clientKey });
+    assert.equal(again.code, "BANNED");
+  });
+
+  test("a role set by the host survives a refresh", async () => {
+    const host = await createRoomAsHost(url);
+    const a = await joinAs(url, host.roomId, "A");
+    await emit(host.s, "set-role", { userId: a.me.id, role: "viewer" });
+    a.s.close();
+    const back = await joinAs(url, host.roomId, "A", { clientKey: a.clientKey });
+    assert.equal(back.me.role, "viewer");
+  });
+
+  test("lowering the editor limit demotes the most recent editors", async () => {
+    const host = await createRoomAsHost(url);
+    await joinAs(url, host.roomId, "First");
+    await joinAs(url, host.roomId, "Second");
+    await emit(host.s, "settings", { maxEditors: 2 });
+    await sleep(100);
+    assert.equal(host.find("First").role, "editor");
+    assert.equal(host.find("Second").role, "viewer");
+  });
+
+  test("settings are clamped to the global limits", async () => {
+    const host = await createRoomAsHost(url);
+    const res = await emit(host.s, "settings", { maxPeople: 999, maxEditors: -3 });
+    assert.deepEqual(res.settings, { maxPeople: 10, maxEditors: 1 });
+  });
+
+  test("only the host can set the interview question", async () => {
+    const host = await createRoomAsHost(url);
+    const guest = await joinAs(url, host.roomId, "Guest");
+    const seen = once(guest.s, "question");
+    host.s.emit("question", "Implement Two Sum");
+    assert.equal(await seen, "Implement Two Sum");
+    guest.s.emit("question", "hijacked");
+    assert.equal(await receives(host.s, "question"), false);
+  });
 });
 
-test("limits: 10 log, 5 participants, 11th ko mana", async () => {
-  const room = newRoom();
-  const users = [await user(room, "Host", { hostToken: "t" })];
-  for (let i = 1; i < 10; i++) users.push(await user(room, "U" + i));
-  await sleep(100);
-  const list = users[0].users;
-  assert.equal(list.length, 10);
-  assert.equal(list.filter((u) => u.participant).length, 5);
-  const extra = await user(room, "Extra");
-  assert.match(extra.error, /full/);
-  users.forEach((u) => u.s.close()); extra.s.close();
+describe("voice call permissions", () => {
+  test("the host and editors can join the call; viewers cannot", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 2 });
+    const editor = await joinAs(url, host.roomId, "Editor");
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    assert.equal(viewer.me.role, "viewer");
+
+    assert.deepEqual(await emit(host.s, "call-join"), { peers: [] });
+    assert.deepEqual(await emit(editor.s, "call-join"), { peers: [host.me.id] });
+    const refused = await emit(viewer.s, "call-join");
+    assert.match(refused.error, /host and editors/);
+    await sleep(50);
+    assert.equal(host.find("Viewer").inCall, false);
+  });
+
+  test("viewers cannot send or receive WebRTC signals", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 1 });
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    await emit(host.s, "call-join");
+    viewer.s.emit("signal", { to: host.me.id, data: { sdp: { type: "offer", sdp: "x" } } });
+    assert.equal(await receives(host.s, "signal"), false);
+  });
+
+  test("signals between two call members are relayed, without extra fields", async () => {
+    const host = await createRoomAsHost(url);
+    const editor = await joinAs(url, host.roomId, "Editor");
+    await emit(host.s, "call-join");
+    await emit(editor.s, "call-join");
+    const got = once(host.s, "signal");
+    editor.s.emit("signal", { to: host.me.id, data: { sdp: { type: "offer", sdp: "v=0" }, evil: "<script>" } });
+    assert.deepEqual(await got, { from: editor.me.id, data: { sdp: { type: "offer", sdp: "v=0" } } });
+  });
+
+  test("an editor made a viewer is removed from the call", async () => {
+    const host = await createRoomAsHost(url);
+    const editor = await joinAs(url, host.roomId, "Editor");
+    await emit(host.s, "call-join");
+    await emit(editor.s, "call-join");
+    const ended = once(editor.s, "call-ended");
+    const left = once(host.s, "call-left");
+    await emit(host.s, "set-role", { userId: editor.me.id, role: "viewer" });
+    assert.match((await ended).reason, /viewer/);
+    assert.equal(await left, editor.me.id);
+    assert.match((await emit(editor.s, "call-join")).error, /host and editors/);
+  });
+
+  test("lowering the editor limit removes demoted editors from the call", async () => {
+    const host = await createRoomAsHost(url);
+    const editor = await joinAs(url, host.roomId, "Editor");
+    await emit(editor.s, "call-join");
+    const ended = once(editor.s, "call-ended");
+    await emit(host.s, "settings", { maxEditors: 1 });
+    assert.match((await ended).reason, /viewer/);
+  });
 });
 
-test("refresh (same tab) se room ka count nahi badhta", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  await emit(host.s, "settings", { maxPeople: 2 });
-  const first = await user(room, "A", { tab: "tab-A" });
-  for (let i = 0; i < 4; i++) { const again = await user(room, "A", { tab: "tab-A" }); assert.equal(again.error, undefined); } // purana socket band kiye bina
-  await sleep(100);
-  assert.equal(host.users.length, 2);
-  host.s.close(); first.s.close();
+describe("chat and timer", () => {
+  test("everyone can chat; history is sent to late joiners", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 1 });
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    const msg = once(host.s, "chat", (m) => m.text === "hello");
+    viewer.s.emit("chat", "  hello  ");
+    const received = await msg;
+    assert.equal(received.name, "Viewer");
+    const late = await joinAs(url, host.roomId, "Late");
+    assert.ok(late.res.messages.some((m) => m.text === "hello"));
+  });
+
+  test("the timer is controlled by the host and editors only", async () => {
+    const host = await createRoomAsHost(url);
+    await emit(host.s, "settings", { maxEditors: 1 });
+    const viewer = await joinAs(url, host.roomId, "Viewer");
+    viewer.s.emit("timer", { action: "start" });
+    assert.equal(await receives(host.s, "timer"), false);
+    const t = once(viewer.s, "timer");
+    host.s.emit("timer", { action: "start" });
+    assert.equal((await t).running, true);
+    const preset = once(viewer.s, "timer");
+    host.s.emit("timer", { action: "set", minutes: 30 });
+    assert.deepEqual(await preset, { duration: 1800, remaining: 1800, running: false });
+    host.s.emit("timer", { action: "set", minutes: 7 });
+    assert.equal(await receives(viewer.s, "timer"), false, "only preset durations are accepted");
+  });
 });
 
-test("host: participant/viewer badalna, limit, kick + ban", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  await emit(host.s, "settings", { maxParticipants: 2 });
-  const a = await user(room, "A");
-  const b = await user(room, "B");
-  assert.equal(b.res.me.participant, false, "limit full: B viewer");
-  const no = await emit(host.s, "set-perm", { id: b.s.id, participant: true });
-  assert.match(no.error, /limit/);
-  await emit(host.s, "set-perm", { id: a.s.id, participant: false });
-  const yes = await emit(host.s, "set-perm", { id: b.s.id, participant: true });
-  assert.equal(yes.ok, true);
-  const notHost = await emit(a.s, "settings", { maxPeople: 2 });
-  assert.match(notHost.error, /host/);
-  const kicked = once(a.s, "kicked");
-  await emit(host.s, "kick", { id: a.s.id });
-  await kicked;
-  const again = await user(room, "A");
-  assert.match(again.error, /hata/);
-  [host, b].forEach((u) => u.s.close()); a.s.close(); again.s.close();
-});
-
-test("call: participant bolta, viewer sirf sunta, host band kare to nikalta", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  await emit(host.s, "settings", { maxParticipants: 1 });
-  const v = await user(room, "Viewer");
-  const c1 = await emit(host.s, "call-join");
-  const c2 = await emit(v.s, "call-join");
-  assert.equal(c1.listenOnly, false);
-  assert.equal(c2.listenOnly, true);
-  assert.deepEqual(c2.peers, [host.s.id]);
-  const forced = once(v.s, "call-force-end");
-  await emit(host.s, "settings", { viewersCanListen: false });
-  await forced;
-  const c3 = await emit(v.s, "call-join");
-  assert.match(c3.error, /permission/);
-  host.s.close(); v.s.close();
-});
-
-test("chat, question (sirf host), timer (sirf participant)", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  await emit(host.s, "settings", { maxParticipants: 1 });
-  const v = await user(room, "Viewer");
-  const msg = once(host.s, "chat", (m) => m.text === "hello");
-  v.s.emit("chat", "hello");
-  assert.equal((await msg).text, "hello");
-  const q = once(v.s, "question");
-  host.s.emit("question", "Two Sum karo");
-  assert.equal(await q, "Two Sum karo");
-  let changed = false; host.s.on("question", () => (changed = true));
-  v.s.emit("question", "hack"); await sleep(150);
-  assert.equal(changed, false, "viewer question nahi badal sakta");
-  let ticked = false; host.s.on("timer", () => (ticked = true));
-  v.s.emit("timer", { action: "start" }); await sleep(150);
-  assert.equal(ticked, false, "viewer timer nahi chala sakta");
-  const t = once(v.s, "timer");
-  host.s.emit("timer", { action: "start" });
-  assert.equal((await t).running, true);
-  host.s.close(); v.s.close();
-});
-
-test("run: 5 languages + stdin + errors", async () => {
-  const room = newRoom();
-  const host = await user(room, "Host", { hostToken: "t" });
-  const cases = [
-    ["javascript", "console.log(1 + 2)", "", "3"],
-    ["python", "print(int(input()) * 2)", "21", "42"],
-    ["c", "#include <stdio.h>\nint main(){int a,b;scanf(\"%d %d\",&a,&b);printf(\"%d\\n\",a+b);}", "40 2", "42"],
-    ["cpp", "#include <bits/stdc++.h>\nusing namespace std;int main(){vector<int>v{3,1,2};sort(v.begin(),v.end());cout<<v[0]<<v[1]<<v[2];}", "", "123"],
-    ["java", "import java.util.*;\npublic class Solution{public static void main(String[] a){System.out.println(new Scanner(System.in).nextLine()+\"!\");}}", "hi", "hi!"],
-  ];
-  for (const [language, code, stdin, want] of cases) {
-    const out = await emit(host.s, "run", { language, code, stdin });
-    assert.equal(out.lines.map((l) => l.text).join("\n").trim(), want, language);
-  }
-  const bad = await emit(host.s, "run", { language: "c", code: "int main(){ return x; }" });
-  assert.match(bad.lines[0].text, /Compile error/);
-  const loop = await emit(host.s, "run", { language: "python", code: "while True: pass" });
-  assert.match(loop.lines.at(-1).text, /second/);
-  host.s.close();
-});
-
-test("galat data se server crash nahi hota", async () => {
-  const s = await connect();
-  s.emit("join-room", null, () => {});
-  s.emit("y-update", "not binary");
-  s.emit("awareness", { a: 1 });
-  s.emit("run", null, () => {});
-  s.emit("set-perm", null, () => {});
-  s.emit("timer", null);
-  await sleep(200);
-  const ok = await user(newRoom(), "StillWorks", { hostToken: "t" });
-  assert.equal(ok.res.me.isHost, true);
-  s.close(); ok.s.close();
+describe("robustness", () => {
+  test("malformed events do not crash the server", async () => {
+    const s = await connect(url);
+    s.emit("join-room", null, () => {});
+    s.emit("join-room", "string", () => {});
+    s.emit("y-update", "not binary");
+    s.emit("y-update", Buffer.from([1, 2, 3, 255, 0]));
+    s.emit("awareness", { a: 1 });
+    s.emit("run", null, () => {});
+    s.emit("set-role", null, () => {});
+    s.emit("kick", 5, () => {});
+    s.emit("timer", null);
+    s.emit("signal", { to: { $ne: 1 }, data: null });
+    s.emit("create-room");
+    await sleep(200);
+    const host = await createRoomAsHost(url, "StillWorks");
+    assert.equal(host.me.role, "host");
+    // a malformed Yjs update from a real editor is ignored too
+    host.s.emit("y-update", Buffer.from([0, 0, 0, 9, 9, 9]));
+    await sleep(100);
+    assert.ok((await joinAs(url, host.roomId, "Probe")).text.toString().includes("twoSum"));
+  });
 });

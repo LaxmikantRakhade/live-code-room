@@ -1,4 +1,4 @@
-# Render pe deploy: Docker image (compilers ke saath), ek hi web service
+# One Docker web service: API, sockets and the React build
 services:
   - type: web
     name: live-code-room

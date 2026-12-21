@@ -1,5 +1,5 @@
-// Har language ka shuruaati code (language badlo to ye aata hai, agar code badla nahi hai)
-// Sab me same problem: Two Sum, taaki fark samajh aaye
+// Starter code for each language, loaded when the language changes.
+// Every template solves the same problem (Two Sum), so the languages are easy to compare.
 
 export const LANGUAGES = [
   { id: "javascript", label: "JavaScript" },
@@ -10,9 +10,9 @@ export const LANGUAGES = [
 ];
 
 export const TEMPLATES = {
-  javascript: `// Live Code Interview Room me swagat hai 👋
-// Dono log yahan saath me code likh sakte ho.
-// "Run" dabao, output neeche dikhega.
+  javascript: `// Welcome to Live Code Room.
+// Everyone with edit access can type here at the same time.
+// Press Run (Ctrl/Cmd + Enter) to execute the code; the output is shared with the room.
 
 function twoSum(nums, target) {
   const seen = new Map();
@@ -27,7 +27,7 @@ function twoSum(nums, target) {
 console.log(twoSum([2, 7, 11, 15], 9)); // [0, 1]
 `,
   python: `# Two Sum (Python)
-# Input chahiye to neeche "Input" box me likho, input() se padho
+# Type program input in the "Input" box and read it with input()
 
 def two_sum(nums, target):
     seen = {}
@@ -40,7 +40,7 @@ def two_sum(nums, target):
 print(two_sum([2, 7, 11, 15], 9))  # [0, 1]
 `,
   c: `// Two Sum (C)
-// Input chahiye to neeche "Input" box me likho, scanf se padho
+// Type program input in the "Input" box and read it with scanf()
 #include <stdio.h>
 
 int main() {
@@ -77,7 +77,7 @@ int main() {
 }
 `,
   java: `// Two Sum (Java)
-// Class ka naam kuch bhi rakho, server khud Main bana deta hai
+// Any public class name works: the server renames it to Main
 import java.util.*;
 
 public class Main {
@@ -98,5 +98,8 @@ public class Main {
 `,
 };
 
-const norm = (s) => s.replace(/\r\n/g, "\n").trim(); // spaces ka fark ignore
-export const isTemplate = (code) => !norm(code) || Object.values(TEMPLATES).some((t) => norm(t) === norm(code)); // code khaali hai ya koi template hi hai?
+const normalize = (s) => s.replace(/\r\n/g, "\n").trim();
+const STARTERS = new Set(Object.values(TEMPLATES).map(normalize));
+
+/** True when the code is empty or an unmodified template, i.e. safe to replace without asking. */
+export const isTemplate = (code) => !normalize(code) || STARTERS.has(normalize(code));

@@ -1,25 +1,66 @@
-// Poore app me ek hi socket connection use hoga, isliye alag file me banaya
-import { io } from "socket.io-client"; // server se real-time connect karne ke liye
+// A single Socket.IO connection shared by the whole app.
+import { io } from "socket.io-client";
 
-// hamesha usi website se connect (dev me Vite proxy 3001 pe bhejta hai, production me server khud)
-export const socket = io({ transports: ["websocket", "polling"] }); // pehle websocket try, na chale to polling
+// Same origin: in development Vite proxies /socket.io to the server; in production the server serves the app.
+export const socket = io({ transports: ["websocket", "polling"] });
 
-// browser ki pehchaan: refresh ke baad bhi wahi rahe, taaki host ya permission na khoye
-function makeKey() {
+// If the server refused us for good (e.g. too many connections), do not keep reconnecting.
+let fatal = false;
+socket.on("fatal", () => {
+  fatal = true;
+});
+// Socket.IO does not reconnect automatically after a server-side disconnect; reconnect unless it was fatal.
+socket.on("disconnect", (reason) => {
+  if (reason === "io server disconnect" && !fatal) setTimeout(() => socket.connect(), 1000);
+});
+
+function storedId(storage, key) {
   try {
-    let k = localStorage.getItem("lcr-key");
-    if (!k) { k = crypto.randomUUID(); localStorage.setItem("lcr-key", k); }
-    return k;
-  } catch { return crypto.randomUUID(); } // storage band ho to har baar naya
+    let value = storage.getItem(key);
+    if (!value) {
+      value = crypto.randomUUID();
+      storage.setItem(key, value);
+    }
+    return value;
+  } catch {
+    return crypto.randomUUID(); // storage disabled (private mode): a fresh id per page load
+  }
 }
-export const clientKey = makeKey();
 
-// tab ki pehchaan: refresh pe wahi rehti (sessionStorage), naya tab = nayi. Refresh pe purana connection hatane ke liye
-function makeTabId() {
-  try {
-    let t = sessionStorage.getItem("lcr-tab");
-    if (!t) { t = crypto.randomUUID(); sessionStorage.setItem("lcr-tab", t); }
-    return t;
-  } catch { return crypto.randomUUID(); }
+/** Identifies this browser across reloads, so roles assigned by the host survive a refresh. */
+export const clientKey = storedId(localStorage, "lcr-client-key");
+/** Identifies this tab: survives a refresh, differs between tabs. Used to replace the old socket on refresh. */
+export const tabId = storedId(sessionStorage, "lcr-tab-id");
+
+export const storage = {
+  get(key) {
+    try {
+      return localStorage.getItem(key) || "";
+    } catch {
+      return "";
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* storage disabled */
+    }
+  },
+};
+
+export const hostTokenKey = (roomId) => `lcr-host-token-${roomId}`;
+export const ROOM_ID_PATTERN = /^[a-z0-9]{6,32}$/;
+
+/** Emits an event and resolves with the server's acknowledgement, or an error after `timeout` ms. */
+export function request(event, data, timeout = 10_000) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ error: "The server did not respond. Check your connection and try again." }), timeout);
+    const done = (res) => {
+      clearTimeout(timer);
+      resolve(res || {});
+    };
+    if (data === undefined) socket.emit(event, done);
+    else socket.emit(event, data, done);
+  });
 }
-export const tabId = makeTabId();

@@ -1,4 +1,4 @@
-// bits/stdc++.h: Linux (GCC) me hota hai, Mac (clang) me nahi. ye file sab common headers ek saath jodti hai.
+// <bits/stdc++.h> exists in GCC on Linux but not in clang on macOS. This replacement includes the common standard headers for local development.
 #include <algorithm>
 #include <array>
 #include <bitset>

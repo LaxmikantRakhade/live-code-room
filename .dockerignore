@@ -1,4 +1,8 @@
 **/node_modules
 client/dist
 .git
+.github
+.env*
 *.md
+docs
+server/test

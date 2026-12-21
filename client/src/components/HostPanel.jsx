@@ -1,82 +1,125 @@
-// Host settings: kitne log, kaun participant (code edit + baat), viewers sun sakte ya nahi, kisko hatana hai
-import { useState } from "react";
-import { socket } from "../socket";
+// Host-only settings: room limits, editor/viewer roles and removing people.
+import { useEffect, useState } from "react";
+import { request } from "../socket";
 
-const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i); // [a..b]
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
 export default function HostPanel({ users, settings, limits, onClose }) {
-  const [error, setError] = useState(""); // server ne mana kiya to message
-  const [confirmKick, setConfirmKick] = useState(null); // kisko hatane ka "pakka?" puch rahe
+  const [error, setError] = useState("");
+  const [confirmKick, setConfirmKick] = useState(null);
 
-  const reply = (res) => setError(res?.error || ""); // server ka jawab
-  const update = (data) => socket.emit("settings", data, reply); // setting badlo
-  const setRole = (id, participant) => socket.emit("set-perm", { id, participant }, reply); // participant / viewer
-  const kick = (id) => { socket.emit("kick", { id }, reply); setConfirmKick(null); }; // room se hatao
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
-  const participants = users.filter((u) => u.participant).length; // abhi kitne participant
+  const handle = async (event, data) => setError((await request(event, data)).error || "");
+  const kick = (userId) => {
+    setConfirmKick(null);
+    handle("kick", { userId });
+  };
+
+  const editors = users.filter((u) => u.role !== "viewer").length;
 
   return (
     <div className="overlay" onClick={onClose}>
-      <section className="panel" role="dialog" aria-label="Room settings" onClick={(e) => e.stopPropagation()}>
+      <section className="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}>
         <header className="panel-head">
-          <h2>⚙ Room settings</h2>
-          <button onClick={onClose} aria-label="Band karo">✕</button>
+          <h2 id="settings-title">Room settings</h2>
+          <button onClick={onClose} aria-label="Close">
+            ✕
+          </button>
         </header>
-        <p className="muted">Aap host ho 👑. <b>Participant</b> code edit kar sakta hai aur call me bol sakta hai. <b>Viewer</b> sirf dekh sakta hai.</p>
+        <p className="muted">
+          <b>Editors</b> can edit and run code, control the timer and join the voice call. <b>Viewers</b> can follow the code and use the chat.
+        </p>
 
         <div className="limits">
           <label>
-            <span>Room me max log</span>
-            <select value={settings.maxPeople} onChange={(e) => update({ maxPeople: Number(e.target.value) })}>
-              {range(2, limits.people).map((n) => <option key={n} value={n}>{n}</option>)}
+            <span>Maximum people</span>
+            <select value={settings.maxPeople} onChange={(e) => handle("settings", { maxPeople: Number(e.target.value) })}>
+              {range(2, limits.people).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
             </select>
-            <small>Abhi {users.length} hain</small>
+            <small>{users.length} in the room</small>
           </label>
           <label>
-            <span>Max participants (edit + baat)</span>
-            <select value={settings.maxParticipants} onChange={(e) => update({ maxParticipants: Number(e.target.value) })}>
-              {range(1, limits.participants).map((n) => <option key={n} value={n}>{n}</option>)}
+            <span>Maximum editors (including you)</span>
+            <select value={settings.maxEditors} onChange={(e) => handle("settings", { maxEditors: Number(e.target.value) })}>
+              {range(1, limits.editors).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
             </select>
-            <small>Abhi {participants} participant</small>
-          </label>
-          <label className="switch">
-            <span>Viewers call sun sakte?</span>
-            <span className="row">
-              <input type="checkbox" checked={settings.viewersCanListen} onChange={(e) => update({ viewersCanListen: e.target.checked })} />
-              <b>{settings.viewersCanListen ? "Haan, sun sakte" : "Nahi"}</b>
-            </span>
-            <small>Viewers bol kabhi nahi sakte</small>
+            <small>{editors} editing now</small>
           </label>
         </div>
 
-        {error && <p className="error">{error}</p>}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
 
         <table className="people">
           <thead>
-            <tr><th>Naam</th><th>Role</th><th></th></tr>
+            <tr>
+              <th>Name</th>
+              <th>Role</th>
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
           </thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
-                <td><i className="av" style={{ "--c": u.color }}>{u.name[0]?.toUpperCase()}</i>{u.name}{u.isHost && " 👑"}{u.inCall && (u.listenOnly ? " 🎧" : " 📞")}</td>
                 <td>
-                  {u.isHost ? <span className="muted">Host (participant)</span> : (
-                    <div className="seg" role="group" aria-label={`${u.name} ka role`}>
-                      <button className={u.participant ? "on" : ""} onClick={() => setRole(u.id, true)}>✏️🎙 Participant</button>
-                      <button className={!u.participant ? "on" : ""} onClick={() => setRole(u.id, false)}>👀 Viewer</button>
+                  <i className="av" style={{ "--c": u.color }} aria-hidden="true">
+                    {u.name[0]?.toUpperCase()}
+                  </i>
+                  {u.name}
+                  {u.inCall && <span className="badge call">In call</span>}
+                </td>
+                <td>
+                  {u.role === "host" ? (
+                    <span className="muted">Host</span>
+                  ) : (
+                    <div className="seg" role="group" aria-label={`Role of ${u.name}`}>
+                      <button className={u.role === "editor" ? "on" : ""} aria-pressed={u.role === "editor"} onClick={() => handle("set-role", { userId: u.id, role: "editor" })}>
+                        Editor
+                      </button>
+                      <button className={u.role === "viewer" ? "on" : ""} aria-pressed={u.role === "viewer"} onClick={() => handle("set-role", { userId: u.id, role: "viewer" })}>
+                        Viewer
+                      </button>
                     </div>
                   )}
                 </td>
                 <td>
-                  {!u.isHost && (confirmKick === u.id
-                    ? <><button className="danger" onClick={() => kick(u.id)}>Pakka hatao</button> <button onClick={() => setConfirmKick(null)}>Nahi</button></>
-                    : <button onClick={() => setConfirmKick(u.id)}>Hatao</button>)}
+                  {u.role !== "host" &&
+                    (confirmKick === u.id ? (
+                      <>
+                        <button className="danger" onClick={() => kick(u.id)}>
+                          Confirm remove
+                        </button>{" "}
+                        <button onClick={() => setConfirmKick(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <button onClick={() => setConfirmKick(u.id)}>Remove</button>
+                    ))}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="muted small">Participant limit poori ho to naya aane wala viewer banta hai. Limit kam karoge to baad me aaye participant pehle viewer banenge. Hataya hua banda dobara join nahi kar sakta.</p>
+        <p className="muted small">
+          New people join as editors while there is room, otherwise as viewers. Lowering the editor limit turns the most recent editors into viewers. Removed people cannot rejoin this room.
+        </p>
       </section>
     </div>
   );

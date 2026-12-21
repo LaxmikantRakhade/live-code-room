@@ -1,0 +1,409 @@
+// Socket.IO event handlers. Every permission is checked here, on the server: the client UI only mirrors it.
+
+import * as Y from "yjs";
+import { config } from "./config.js";
+import { KeyedCounter, socketLimiter } from "./rateLimit.js";
+import { LANGUAGE_IDS, runCode } from "./runner.js";
+import { Room, canCall, canControlTimer, canEdit, canRun, isHost, newRoomId, newSecret, ROLES, sanitize } from "./room.js";
+import { logger } from "./logger.js";
+
+const { limits } = config;
+const LEAVE_MESSAGE_DELAY_MS = 4000;
+
+const isBinary = (value) => value instanceof Uint8Array || Buffer.isBuffer(value);
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Client IP. Proxy headers count only when TRUST_PROXY is set; the first X-Forwarded-For entry is client-controlled, so use the last. */
+export function clientIp(handshake) {
+  if (config.trustProxy) {
+    const forwarded = String(handshake.headers["cf-connecting-ip"] || handshake.headers["x-forwarded-for"] || "").split(",").at(-1).trim();
+    if (forwarded) return forwarded;
+  }
+  return handshake.address || "unknown";
+}
+
+/**
+ * Registers all real-time handlers on `io`.
+ * @param {import("socket.io").Server} io
+ * @returns {{ rooms: Map<string, Room>, close: () => void }}
+ */
+export function attachSocketHandlers(io) {
+  /** @type {Map<string, Room>} */
+  const rooms = new Map();
+  const connectionsPerIp = new KeyedCounter();
+  const roomCreationsPerIp = new KeyedCounter();
+
+  // ---------- room-level helpers ----------
+
+  const broadcastUsers = (room) => io.to(room.id).emit("users", room.list());
+
+  function systemMessage(room, text) {
+    io.to(room.id).emit("chat", room.addMessage({ system: true, text }));
+  }
+
+  /** Takes a user out of the voice call, e.g. after losing edit access. */
+  function endCall(room, user, reason) {
+    if (!user?.inCall) return;
+    user.inCall = false;
+    user.muted = false;
+    io.to(room.id).emit("call-left", user.id);
+    io.to(user.id).emit("call-ended", { reason });
+  }
+
+  function removeFromRoom(room, socketId, { announce }) {
+    const { user, session } = room.removeUser(socketId);
+    if (!user) return;
+    if (user.inCall) io.to(room.id).emit("call-left", socketId);
+    broadcastUsers(room);
+    if (!announce) return;
+    const tabId = session?.tabId;
+    if (tabId) {
+      // Wait a moment: a page refresh reconnects within this window and should not spam the chat.
+      clearTimeout(room.pendingLeaves.get(tabId));
+      room.pendingLeaves.set(
+        tabId,
+        setTimeout(() => {
+          room.pendingLeaves.delete(tabId);
+          if (rooms.get(room.id) === room) systemMessage(room, `${user.name} left the room`);
+        }, LEAVE_MESSAGE_DELAY_MS),
+      );
+    } else {
+      systemMessage(room, `${user.name} left the room`);
+    }
+  }
+
+  // Remove rooms that have been empty for a while, so memory stays bounded.
+  const sweeper = setInterval(() => {
+    const now = Date.now();
+    for (const [id, room] of rooms) {
+      if (room.users.size === 0 && room.emptySince && now - room.emptySince > limits.emptyRoomTtlMs) {
+        room.destroy();
+        rooms.delete(id);
+      }
+    }
+  }, 60_000);
+  sweeper.unref();
+
+  // Room creation quota resets every hour.
+  const quotaReset = setInterval(() => roomCreationsPerIp.clear(), 60 * 60 * 1000);
+  quotaReset.unref();
+
+  // ---------- connection ----------
+
+  io.on("connection", (socket) => {
+    const ip = clientIp(socket.handshake);
+    if (connectionsPerIp.get(ip) >= limits.maxConnectionsPerIp) {
+      logger.warn("connection limit reached", { ip });
+      socket.emit("fatal", { code: "TOO_MANY_CONNECTIONS", message: "Too many open connections from your network." });
+      socket.disconnect(true);
+      return;
+    }
+    connectionsPerIp.increment(ip);
+
+    const allow = socketLimiter();
+    let room = null; // the room this socket is in
+    let running = false; // one program run at a time per socket
+
+    const me = () => room?.users.get(socket.id);
+
+    /**
+     * Registers a handler with rate limiting and error isolation.
+     * `ack` is the acknowledgement callback when the client provided one.
+     */
+    const on = (event, handler) => {
+      socket.on(event, async (...args) => {
+        const ack = typeof args.at(-1) === "function" ? args.pop() : null;
+        const reply = (payload) => ack?.(payload);
+        if (!allow(event)) {
+          if (event === "y-update") {
+            // Dropping a document update would leave this client out of sync. Disconnect instead:
+            // the client reconnects and receives the full document again.
+            logger.warn("y-update rate limit exceeded", { ip });
+            socket.disconnect(true);
+            return;
+          }
+          reply({ error: "You are doing that too often. Please slow down.", code: "RATE_LIMITED" });
+          return;
+        }
+        try {
+          await handler(args[0], reply, ack);
+        } catch (err) {
+          logger.error(`handler failed: ${event}`, { err: err?.stack || String(err) });
+          reply({ error: "Something went wrong on the server." });
+        }
+      });
+    };
+
+    function leaveCurrentRoom({ announce }) {
+      if (!room) return;
+      const r = room;
+      room = null;
+      removeFromRoom(r, socket.id, { announce });
+      socket.leave(r.id);
+    }
+
+    // ---------- rooms ----------
+
+    on("create-room", (_data, reply, ack) => {
+      if (!ack) return;
+      if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
+      if (roomCreationsPerIp.get(ip) >= limits.roomCreationsPerIpPerHour) {
+        return reply({ error: "Too many rooms created from your network. Please try again later." });
+      }
+      roomCreationsPerIp.increment(ip);
+      let roomId = newRoomId();
+      while (rooms.has(roomId)) roomId = newRoomId();
+      const hostToken = newSecret();
+      rooms.set(roomId, new Room(roomId, { hostToken }));
+      logger.info("room created", { roomId });
+      reply({ roomId, hostToken });
+    });
+
+    on("join-room", (data, reply, ack) => {
+      if (!ack || !isObject(data)) return reply({ error: "Invalid request." });
+      const roomId = sanitize.roomId(data.roomId);
+      const clientKey = sanitize.token(data.clientKey);
+      const tabId = sanitize.token(data.tabId);
+      const hostToken = sanitize.token(data.hostToken);
+      if (!roomId) return reply({ error: "That room link is not valid.", code: "INVALID_ROOM" });
+      if (!clientKey) return reply({ error: "Invalid request." });
+
+      let target = rooms.get(roomId);
+      if (!target) {
+        // Rooms live in memory. After a server restart the host's browser still holds the host token,
+        // so the host can reopen the room (with the code it last saw). Guests have to wait for the host.
+        if (!hostToken) {
+          return reply({ error: "This room does not exist or has expired. Ask the host to open it again.", code: "ROOM_NOT_FOUND" });
+        }
+        if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
+        target = new Room(roomId, { hostToken, seedCode: typeof data.lastCode === "string" ? data.lastCode : undefined });
+        rooms.set(roomId, target);
+        logger.info("room restored by host", { roomId });
+      }
+
+      if (target.banned.has(clientKey)) return reply({ error: "The host has removed you from this room.", code: "BANNED" });
+
+      // A page refresh: the old socket of this tab may still be in the room. Replace it silently.
+      let isRejoin = false;
+      if (tabId && target.pendingLeaves.has(tabId)) {
+        clearTimeout(target.pendingLeaves.get(tabId));
+        target.pendingLeaves.delete(tabId);
+        isRejoin = true;
+      }
+      for (const staleId of target.staleSocketsForTab(tabId, socket.id)) {
+        removeFromRoom(target, staleId, { announce: false });
+        io.sockets.sockets.get(staleId)?.leave(roomId);
+        isRejoin = true;
+      }
+
+      if (room === target && target.users.has(socket.id)) {
+        // Same socket joining the same room again (client retry): just resend the state.
+        return reply(target.snapshot(me()));
+      }
+      leaveCurrentRoom({ announce: true });
+
+      if (target.isFull()) {
+        return reply({ error: `This room is full (maximum ${target.settings.maxPeople} people).`, code: "ROOM_FULL" });
+      }
+
+      const joinAsHost = !!hostToken && target.isHostToken(hostToken) && !target.hostOnline();
+      const user = target.addUser(socket.id, { name: sanitize.name(data.name), clientKey, tabId, isHost: joinAsHost });
+      room = target;
+      socket.join(roomId);
+
+      if (joinAsHost) {
+        for (const u of target.enforceEditorLimit()) endCall(target, u, "The editor limit changed and you are now a viewer.");
+      }
+
+      reply(target.snapshot(user));
+      broadcastUsers(target);
+      io.to(roomId).emit("settings", target.settings);
+      if (!isRejoin) systemMessage(target, `${user.name} joined the room`);
+    });
+
+    on("leave-room", () => leaveCurrentRoom({ announce: true }));
+
+    // ---------- collaborative editing ----------
+
+    on("y-update", (update) => {
+      if (!room || !canEdit(me())) return;
+      if (!isBinary(update) || update.length > limits.maxSocketPayloadBytes) return;
+      const before = room.code.length;
+      try {
+        Y.applyUpdate(room.doc, new Uint8Array(update), socket.id);
+      } catch {
+        return; // malformed update
+      }
+      socket.to(room.id).emit("y-update", update);
+      if (room.code.length > limits.maxDocChars && room.code.length > before) {
+        socket.emit("notice", { text: `The code is very large (over ${limits.maxDocChars.toLocaleString("en-US")} characters).` });
+      }
+    });
+
+    on("awareness", (update) => {
+      if (!room || !me()) return;
+      if (!isBinary(update) || update.length > 16 * 1024) return;
+      socket.to(room.id).emit("awareness", update);
+    });
+
+    on("language-change", (language) => {
+      if (!room || !canEdit(me()) || !LANGUAGE_IDS.includes(language)) return;
+      room.language = language;
+      socket.to(room.id).emit("language-change", language);
+    });
+
+    on("question", (text) => {
+      if (!room || !isHost(me())) return;
+      room.question = sanitize.text(text, limits.maxQuestionChars);
+      io.to(room.id).emit("question", room.question);
+    });
+
+    // ---------- code execution ----------
+
+    on("run", async (data, reply, ack) => {
+      if (!ack) return;
+      if (!room || !me()) return reply({ error: "You are not in a room." });
+      if (!canRun(me())) return reply({ error: "Only the host and editors can run code." });
+      if (!isObject(data) || !LANGUAGE_IDS.includes(data.language)) return reply({ error: "Unsupported language." });
+      if (typeof data.code !== "string") return reply({ error: "Invalid code." });
+      if (data.code.length > limits.maxCodeChars) {
+        return reply({ error: `The code is too long (limit ${limits.maxCodeChars.toLocaleString("en-US")} characters).` });
+      }
+      if (running) return reply({ error: "Your previous run is still in progress." });
+
+      const r = room;
+      const by = me().name;
+      running = true;
+      socket.to(r.id).emit("run-start", { by });
+      try {
+        const result = await runCode({ language: data.language, code: data.code, stdin: sanitize.text(data.stdin, limits.maxStdinChars) });
+        const output = { ...result, by, language: data.language };
+        reply(output);
+        if (rooms.get(r.id) === r) socket.to(r.id).emit("run-output", output);
+      } finally {
+        running = false;
+      }
+    });
+
+    // ---------- chat and timer ----------
+
+    on("chat", (text) => {
+      const user = me();
+      const message = sanitize.text(text, limits.maxChatChars).trim();
+      if (!room || !user || !message) return;
+      io.to(room.id).emit("chat", room.addMessage({ from: user.id, name: user.name, color: user.color, text: message }));
+    });
+
+    on("typing", () => {
+      const user = me();
+      if (room && user) socket.to(room.id).emit("typing", user.name);
+    });
+
+    on("timer", (data) => {
+      if (!room || !canControlTimer(me()) || !isObject(data)) return;
+      if (room.timerAction(data.action, data.minutes)) io.to(room.id).emit("timer", room.timerState());
+    });
+
+    // ---------- voice call (WebRTC signalling only; audio flows peer to peer) ----------
+
+    on("call-join", (_data, reply, ack) => {
+      if (!ack) return;
+      const user = me();
+      if (!room || !user) return reply({ error: "You are not in a room." });
+      if (!canCall(user)) return reply({ error: "Only the host and editors can join the call." });
+      const peers = room.list().filter((u) => u.inCall && u.id !== socket.id).map((u) => u.id);
+      const wasInCall = user.inCall;
+      user.inCall = true;
+      user.muted = false;
+      reply({ peers });
+      broadcastUsers(room);
+      if (!wasInCall) systemMessage(room, `${user.name} joined the call`);
+    });
+
+    on("signal", (data) => {
+      if (!room || !isObject(data) || typeof data.to !== "string" || !isObject(data.data)) return;
+      const from = me();
+      const target = room.users.get(data.to);
+      if (!from?.inCall || !target?.inCall || !canCall(from) || !canCall(target)) return;
+      const { sdp, candidate } = data.data;
+      if (!isObject(sdp) && !isObject(candidate)) return;
+      io.to(target.id).emit("signal", { from: socket.id, data: sdp ? { sdp } : { candidate } });
+    });
+
+    on("call-mute", (muted) => {
+      const user = me();
+      if (!room || !user?.inCall) return;
+      user.muted = !!muted;
+      broadcastUsers(room);
+    });
+
+    on("call-leave", () => {
+      const user = me();
+      if (!room || !user?.inCall) return;
+      user.inCall = false;
+      user.muted = false;
+      socket.to(room.id).emit("call-left", socket.id);
+      broadcastUsers(room);
+      systemMessage(room, `${user.name} left the call`);
+    });
+
+    // ---------- host controls ----------
+
+    const requireHost = (reply) => {
+      if (room && isHost(me())) return room;
+      reply({ error: "Only the host can do that." });
+      return null;
+    };
+
+    on("settings", (data, reply) => {
+      const r = requireHost(reply);
+      if (!r || !isObject(data)) return;
+      r.updateSettings(data);
+      for (const u of r.enforceEditorLimit()) endCall(r, u, "The host lowered the editor limit. You are now a viewer.");
+      broadcastUsers(r);
+      io.to(r.id).emit("settings", r.settings);
+      reply({ ok: true, settings: r.settings });
+    });
+
+    on("set-role", (data, reply) => {
+      const r = requireHost(reply);
+      if (!r || !isObject(data)) return;
+      const target = r.users.get(data.userId);
+      const error = r.setRole(data.userId, data.role);
+      if (error) return reply({ error });
+      if (target?.role === ROLES.VIEWER) endCall(r, target, "The host made you a viewer, so you have left the call.");
+      broadcastUsers(r);
+      reply({ ok: true });
+    });
+
+    on("kick", (data, reply) => {
+      const r = requireHost(reply);
+      if (!r || !isObject(data)) return;
+      const target = r.users.get(data.userId);
+      if (!target) return reply({ error: "That person is no longer in the room." });
+      if (isHost(target)) return reply({ error: "The host cannot be removed." });
+      r.ban(target.id);
+      removeFromRoom(r, target.id, { announce: false });
+      const targetSocket = io.sockets.sockets.get(target.id);
+      targetSocket?.leave(r.id);
+      targetSocket?.emit("kicked");
+      systemMessage(r, `The host removed ${target.name} from the room`);
+      reply({ ok: true });
+    });
+
+    socket.on("disconnect", () => {
+      connectionsPerIp.decrement(ip);
+      leaveCurrentRoom({ announce: true });
+    });
+  });
+
+  return {
+    rooms,
+    close() {
+      clearInterval(sweeper);
+      clearInterval(quotaReset);
+      for (const room of rooms.values()) room.destroy();
+      rooms.clear();
+    },
+  };
+}

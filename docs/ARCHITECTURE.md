@@ -1,0 +1,35 @@
+# Architecture
+
+One Node process serves the React build, handles Socket.IO events and runs code. Rooms live in memory.
+
+## Editing
+
+Each browser holds a Yjs document bound to Monaco. Edits are sent as small updates, applied to the server's copy and relayed to the room. Yjs is a CRDT, so concurrent edits converge to the same text without locking. Someone who joins late receives the full document once. Cursors use Yjs awareness.
+
+## Roles
+
+| | Host | Editor | Viewer |
+|---|---|---|---|
+| Edit and run code | yes | yes | no |
+| Voice call | yes | yes | no |
+| Timer | yes | yes | no |
+| Chat | yes | yes | yes |
+| Question, roles, limits | yes | no | no |
+
+Roles set by the host are remembered per browser. A tab id in `sessionStorage` lets a refreshed tab replace its old connection instead of appearing twice.
+
+## Voice call
+
+Audio goes directly between browsers over WebRTC. The server relays only offers, answers and ICE candidates, and only between call members. With at most five people a mesh is enough; larger calls would need an SFU. STUN is built in, and a TURN server can be configured for networks that block direct connections.
+
+## Timer
+
+The server stores the end time and sends the remaining seconds, so different device clocks do not matter.
+
+## Code runner
+
+Each run gets a temporary folder, is compiled if needed, executed with the given input and removed afterwards. See [SECURITY.md](../SECURITY.md) for its limits.
+
+## Scaling
+
+Running several instances would need shared room state and the Socket.IO Redis adapter. The runner should move to its own service first, since it uses the most CPU and memory.

@@ -1,22 +1,30 @@
-// Shared code (Yjs) + cursors (awareness), socket.io ke upar
-// Yjs = CRDT: har badlaav chhota "update" hai; do log ek saath type karein to dono ke changes jud jaate hain, koi mitta nahi
+// Shared code (Yjs CRDT) and cursor presence (awareness), transported over Socket.IO.
+// Every edit becomes a small update; concurrent edits merge deterministically, so nobody's text is lost.
 import * as Y from "yjs";
-import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
+
+const REMOTE = "remote";
 
 export function createCollab(socket, initialState) {
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, new Uint8Array(initialState), "remote"); // server ka abhi ka code
-  const ytext = doc.getText("code"); // editor ka text
-  const awareness = new Awareness(doc); // kaun kahan type kar raha (cursor)
+  Y.applyUpdate(doc, new Uint8Array(initialState), REMOTE);
+  const ytext = doc.getText("code");
+  const awareness = new Awareness(doc);
 
-  const onLocalUpdate = (update, origin) => { // maine type kiya -> server ko bhejo
-    if (origin !== "remote") socket.emit("y-update", update);
+  const onLocalUpdate = (update, origin) => {
+    if (origin !== REMOTE) socket.emit("y-update", update);
   };
-  const onRemoteUpdate = (update) => Y.applyUpdate(doc, new Uint8Array(update), "remote"); // dusre ne type kiya
-  const onLocalAwareness = ({ added, updated, removed }, origin) => { // mera cursor hila -> bhejo
+  const onRemoteUpdate = (update) => Y.applyUpdate(doc, new Uint8Array(update), REMOTE);
+  const onLocalAwareness = ({ added, updated, removed }, origin) => {
     if (origin === "local") socket.emit("awareness", encodeAwarenessUpdate(awareness, [...added, ...updated, ...removed]));
   };
-  const onRemoteAwareness = (update) => applyAwarenessUpdate(awareness, new Uint8Array(update), "remote"); // dusre ka cursor
+  const onRemoteAwareness = (update) => {
+    try {
+      applyAwarenessUpdate(awareness, new Uint8Array(update), REMOTE);
+    } catch {
+      /* ignore malformed presence updates */
+    }
+  };
 
   doc.on("update", onLocalUpdate);
   awareness.on("update", onLocalAwareness);
@@ -24,15 +32,24 @@ export function createCollab(socket, initialState) {
   socket.on("awareness", onRemoteAwareness);
 
   return {
-    doc, ytext, awareness,
-    replaceAll(text) { // poora code badlo (template ke liye)
-      doc.transact(() => { ytext.delete(0, ytext.length); ytext.insert(0, text); });
+    doc,
+    ytext,
+    awareness,
+    /** Replaces the whole document (used when loading a language template). */
+    replaceAll(text) {
+      doc.transact(() => {
+        ytext.delete(0, ytext.length);
+        ytext.insert(0, text);
+      });
     },
-    removeGone(userIds) { // jo room se chale gaye unke cursor hatao
-      const gone = [...awareness.getStates()].filter(([cid, st]) => cid !== doc.clientID && st.user && !userIds.has(st.user.id)).map(([cid]) => cid);
-      if (gone.length) removeAwarenessStates(awareness, gone, "remote");
+    /** Removes cursors of people who left the room. */
+    removeGone(userIds) {
+      const gone = [...awareness.getStates()]
+        .filter(([clientId, state]) => clientId !== doc.clientID && !userIds.has(state.user?.id))
+        .map(([clientId]) => clientId);
+      if (gone.length) removeAwarenessStates(awareness, gone, REMOTE);
     },
-    destroy() { // sab band
+    destroy() {
       socket.off("y-update", onRemoteUpdate);
       socket.off("awareness", onRemoteAwareness);
       awareness.destroy();

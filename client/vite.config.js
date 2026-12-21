@@ -3,26 +3,26 @@ import { defineConfig } from "vite";
 import { fileURLToPath } from "url";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 
-const HTTPS = process.env.HTTPS === "1"; // npm run dev:https: phone / dusre laptop se test (mic ke liye https zaroori)
+const HTTPS = process.env.HTTPS === "1"; // `npm run dev:https`: test from a phone or another laptop (microphone access requires HTTPS)
 
 export default defineConfig({
   plugins: [react(), ...(HTTPS ? [basicSsl()] : [])],
   resolve: {
     alias: [
-      // monaco-editor 0.58 ka "exports" map "monaco-editor/esm/vs/..." paths ko block karta hai.
-      // Hamare imports (aur y-monaco) yahi path use karte hain, isliye seedha package ki files pe bhejo.
+      // monaco-editor 0.58 restricts deep imports through its "exports" map, but our imports (and y-monaco)
+      // use "monaco-editor/esm/vs/...". Resolve those paths straight to the package files.
       { find: /^monaco-editor\/esm\/vs\//, replacement: fileURLToPath(new URL("./node_modules/monaco-editor/esm/vs/", import.meta.url)) },
     ],
   },
   server: {
     port: 5173,
-    host: HTTPS ? true : "localhost", // https mode me WiFi pe sab devices khol sakein
-    strictPort: true, // 5173 busy ho to error do, chupke se dusre port pe mat jao
+    host: HTTPS ? true : "localhost", // in HTTPS mode, reachable from other devices on the network
+    strictPort: true, // fail loudly instead of silently picking another port
     proxy: {
-      "/socket.io": { target: "http://localhost:3001", ws: true }, // socket ko server (3001) pe bhejo: ek hi URL se sab chale
+      "/socket.io": { target: "http://localhost:3001", ws: true }, // same origin in development, like production
       "/health": "http://localhost:3001",
-      "/ice": "http://localhost:3001", // call ke STUN/TURN servers
+      "/ice": "http://localhost:3001", // STUN/TURN servers for voice calls
     },
   },
-  build: { chunkSizeWarningLimit: 6000 }, // monaco bada hai, warning mat do
+  build: { chunkSizeWarningLimit: 6000 }, // Monaco is large by nature
 });

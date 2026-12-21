@@ -1,14 +1,15 @@
 {
   "name": "live-code-room",
   "private": true,
-  "description": "Live Code Interview Room: real-time collaborative code editor with chat and timer",
+  "description": "Real-time collaborative coding interview room",
   "scripts": {
     "dev": "concurrently -k -n server,client -c green,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "setup": "npm install && npm install --prefix server && npm install --prefix client",
     "build": "npm install --prefix client --include=dev && npm run build --prefix client && npm install --prefix server --omit=dev",
     "start": "npm start --prefix server",
     "test": "npm test --prefix server",
-    "dev:https": "concurrently -k -n server,client -c green,cyan \"npm run dev --prefix server\" \"HTTPS=1 npm run dev --prefix client\""
+    "dev:https": "concurrently -k -n server,client -c green,cyan \"npm run dev --prefix server\" \"HTTPS=1 npm run dev --prefix client\"",
+    "lint": "npm run lint --prefix client"
   },
   "engines": {
     "node": ">=20"

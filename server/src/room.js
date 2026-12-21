@@ -1,0 +1,270 @@
+// Room state and the rules that govern it. Pure data + logic, no networking, so it is easy to test.
+
+import crypto from "node:crypto";
+import * as Y from "yjs";
+import { config } from "./config.js";
+
+const { limits } = config;
+
+export const ROLES = Object.freeze({ HOST: "host", EDITOR: "editor", VIEWER: "viewer" });
+export const TIMER_PRESETS = Object.freeze([15, 30, 45, 60, 90]);
+
+const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
+
+export const STARTER_CODE = `// Welcome to Live Code Room.
+// Everyone with edit access can type here at the same time.
+// Press Run (Ctrl/Cmd + Enter) to execute the code; the output is shared with the room.
+
+function twoSum(nums, target) {
+  const seen = new Map();
+  for (let i = 0; i < nums.length; i++) {
+    const need = target - nums[i];
+    if (seen.has(need)) return [seen.get(need), i];
+    seen.set(nums[i], i);
+  }
+  return [];
+}
+
+console.log(twoSum([2, 7, 11, 15], 9)); // [0, 1]
+`;
+
+// ---------- input sanitising ----------
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+export const sanitize = {
+  roomId: (value) => (typeof value === "string" && /^[a-z0-9]{6,32}$/.test(value) ? value : null),
+  /** Opaque client identifiers (browser key, tab id, host token). */
+  token: (value) => (typeof value === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(value) ? value : null),
+  name: (value) => {
+    const name = String(value ?? "").replace(CONTROL_CHARS, "").replace(/\s+/g, " ").trim().slice(0, limits.maxNameChars);
+    return name || "Guest";
+  },
+  text: (value, max) => String(value ?? "").replace(/\r\n/g, "\n").slice(0, max),
+};
+
+export const newRoomId = () => {
+  // 10 characters from [a-z0-9]: about 51 bits of entropy, not guessable by enumeration.
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.randomBytes(10);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+};
+
+export const newSecret = () => crypto.randomBytes(24).toString("base64url");
+
+const hash = (value) => crypto.createHash("sha256").update(value).digest();
+const safeEqual = (a, b) => crypto.timingSafeEqual(a, b);
+
+// ---------- Room ----------
+
+export class Room {
+  /**
+   * @param {string} id
+   * @param {{ hostToken: string, seedCode?: string }} options
+   */
+  constructor(id, { hostToken, seedCode }) {
+    this.id = id;
+    this.hostTokenHash = hash(hostToken);
+    this.doc = new Y.Doc();
+    const seed = typeof seedCode === "string" && seedCode.trim() && seedCode.length <= limits.maxCodeChars ? seedCode : STARTER_CODE;
+    this.doc.getText("code").insert(0, seed);
+
+    this.question = "";
+    this.language = "javascript";
+    this.messages = [];
+    this.timer = { duration: 45 * 60, remaining: 45 * 60, running: false, endsAt: null };
+    this.settings = { maxPeople: limits.maxPeoplePerRoom, maxEditors: limits.maxParticipantsPerRoom };
+
+    /** socketId -> public user object */
+    this.users = new Map();
+    /** socketId -> { clientKey, tabId } (never sent to clients) */
+    this.sessions = new Map();
+    /** clientKey -> role the host explicitly assigned, so it survives a page refresh */
+    this.savedRoles = new Map();
+    /** clientKeys removed by the host */
+    this.banned = new Set();
+    /** tabId -> timeout for the delayed "left the room" message (cancelled when the tab reconnects) */
+    this.pendingLeaves = new Map();
+
+    this.emptySince = Date.now();
+  }
+
+  get code() {
+    return this.doc.getText("code");
+  }
+
+  isHostToken(token) {
+    return typeof token === "string" && safeEqual(hash(token), this.hostTokenHash);
+  }
+
+  list() {
+    return [...this.users.values()];
+  }
+
+  count(predicate) {
+    let n = 0;
+    for (const u of this.users.values()) if (predicate(u)) n++;
+    return n;
+  }
+
+  editorCount() {
+    return this.count((u) => canEdit(u));
+  }
+
+  hostOnline() {
+    return this.count((u) => u.role === ROLES.HOST) > 0;
+  }
+
+  isFull() {
+    return this.users.size >= this.settings.maxPeople;
+  }
+
+  /** Socket ids already in the room for the same browser tab (a refresh opens a new socket before the old one closes). */
+  staleSocketsForTab(tabId, currentSocketId) {
+    if (!tabId) return [];
+    return [...this.sessions].filter(([sid, s]) => s.tabId === tabId && sid !== currentSocketId).map(([sid]) => sid);
+  }
+
+  /** Adds a user and decides their role. Returns the public user object. */
+  addUser(socketId, { name, clientKey, tabId, isHost }) {
+    const usedColors = new Set(this.list().map((u) => u.color));
+    const saved = this.savedRoles.get(clientKey);
+    let role = ROLES.VIEWER;
+    if (isHost) role = ROLES.HOST;
+    else if (saved !== ROLES.VIEWER && this.editorCount() < this.settings.maxEditors) role = ROLES.EDITOR;
+
+    const user = {
+      id: socketId,
+      name,
+      color: COLORS.find((c) => !usedColors.has(c)) || COLORS[this.users.size % COLORS.length],
+      role,
+      inCall: false,
+      muted: false,
+    };
+    this.users.set(socketId, user);
+    this.sessions.set(socketId, { clientKey, tabId });
+    this.emptySince = null;
+    return user;
+  }
+
+  removeUser(socketId) {
+    const user = this.users.get(socketId);
+    const session = this.sessions.get(socketId);
+    this.users.delete(socketId);
+    this.sessions.delete(socketId);
+    if (this.users.size === 0) this.emptySince = Date.now();
+    return { user, session };
+  }
+
+  /** Changes a non-host user's role. Returns an error message, or null on success. */
+  setRole(userId, role) {
+    const user = this.users.get(userId);
+    if (!user) return "That person is no longer in the room.";
+    if (user.role === ROLES.HOST) return "The host's role cannot be changed.";
+    if (role !== ROLES.EDITOR && role !== ROLES.VIEWER) return "Unknown role.";
+    if (user.role === role) return null;
+    if (role === ROLES.EDITOR && this.editorCount() >= this.settings.maxEditors) {
+      return `The editor limit (${this.settings.maxEditors}) has been reached. Make someone a viewer first.`;
+    }
+    user.role = role;
+    const session = this.sessions.get(userId);
+    if (session) this.savedRoles.set(session.clientKey, role);
+    return null;
+  }
+
+  /** Applies host settings, clamped to the global limits. */
+  updateSettings({ maxPeople, maxEditors } = {}) {
+    const clamp = (v, min, max, fallback) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : fallback);
+    this.settings.maxPeople = clamp(maxPeople, 2, limits.maxPeoplePerRoom, this.settings.maxPeople);
+    this.settings.maxEditors = clamp(maxEditors, 1, limits.maxParticipantsPerRoom, this.settings.maxEditors);
+  }
+
+  /** When the editor limit drops, the most recent editors become viewers. Returns the demoted users. */
+  enforceEditorLimit() {
+    const demoted = [];
+    const editors = this.list().filter((u) => u.role === ROLES.EDITOR).reverse();
+    for (const u of editors) {
+      if (this.editorCount() <= this.settings.maxEditors) break;
+      u.role = ROLES.VIEWER;
+      const session = this.sessions.get(u.id);
+      if (session) this.savedRoles.set(session.clientKey, ROLES.VIEWER);
+      demoted.push(u);
+    }
+    return demoted;
+  }
+
+  ban(userId) {
+    const session = this.sessions.get(userId);
+    if (session) this.banned.add(session.clientKey);
+  }
+
+  addMessage(message) {
+    const msg = { id: crypto.randomUUID(), time: Date.now(), ...message };
+    this.messages.push(msg);
+    if (this.messages.length > limits.chatHistory) this.messages.shift();
+    return msg;
+  }
+
+  timerState() {
+    const t = this.timer;
+    const remaining = t.running ? Math.max(0, Math.round((t.endsAt - Date.now()) / 1000)) : t.remaining;
+    return { duration: t.duration, remaining, running: t.running && remaining > 0 };
+  }
+
+  /** Applies a timer action. Returns false when the action is invalid or changes nothing. */
+  timerAction(action, minutes) {
+    const t = this.timer;
+    const now = this.timerState().remaining;
+    if (action === "start" && !t.running && now > 0) {
+      t.running = true;
+      t.endsAt = Date.now() + now * 1000;
+    } else if (action === "pause" && t.running) {
+      t.running = false;
+      t.remaining = now;
+      t.endsAt = null;
+    } else if (action === "reset") {
+      t.running = false;
+      t.remaining = t.duration;
+      t.endsAt = null;
+    } else if (action === "set" && TIMER_PRESETS.includes(minutes)) {
+      t.duration = minutes * 60;
+      t.remaining = t.duration;
+      t.running = false;
+      t.endsAt = null;
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /** Everything a newly joined client needs. */
+  snapshot(me) {
+    return {
+      roomId: this.id,
+      me,
+      users: this.list(),
+      yState: Y.encodeStateAsUpdate(this.doc),
+      question: this.question,
+      language: this.language,
+      messages: this.messages,
+      timer: this.timerState(),
+      settings: this.settings,
+      limits: { people: limits.maxPeoplePerRoom, editors: limits.maxParticipantsPerRoom },
+    };
+  }
+
+  destroy() {
+    for (const t of this.pendingLeaves.values()) clearTimeout(t);
+    this.pendingLeaves.clear();
+    this.doc.destroy();
+  }
+}
+
+// ---------- permissions ----------
+
+export const canEdit = (user) => user?.role === ROLES.HOST || user?.role === ROLES.EDITOR;
+/** Voice calls are limited to the host and editors. Viewers can neither speak nor listen. */
+export const canCall = canEdit;
+export const canRun = canEdit;
+export const canControlTimer = canEdit;
+export const isHost = (user) => user?.role === ROLES.HOST;

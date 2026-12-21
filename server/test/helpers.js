@@ -1,45 +1,120 @@
-// Test helpers: test ke liye alag port pe server chalao, nakli users banao
-import { spawn } from "child_process";
+// Test helpers: start the real server in a child process and drive it with socket.io-client.
+
+import { spawn } from "node:child_process";
 import { io } from "socket.io-client";
 import * as Y from "yjs";
 
-export const PORT = 4555;
-const SERVER = `http://localhost:${PORT}`;
+const SERVER_DIR = new URL("..", import.meta.url).pathname;
 
-export async function startServer() { // server ko alag process me chalao
-  const proc = spawn(process.execPath, ["index.js"], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, PORT: String(PORT), NODE_ENV: "test" } });
-  await new Promise((resolve, reject) => {
-    proc.stdout.on("data", (d) => String(d).includes("chal raha") && resolve());
-    proc.on("exit", (c) => reject(new Error("server band hua: " + c)));
+/** Starts the server on `port` with extra environment variables. */
+export async function startServer(port, env = {}) {
+  const proc = spawn(process.execPath, ["index.js"], {
+    cwd: SERVER_DIR,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: "test",
+      MAX_CONNECTIONS_PER_IP: "500",
+      ROOM_CREATIONS_PER_IP_PER_HOUR: "1000",
+      ...env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  return proc;
+  let stderr = "";
+  proc.stderr.on("data", (d) => (stderr += d));
+  const url = `http://localhost:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return { proc, url, stderr: () => stderr };
+    } catch {
+      /* not up yet */
+    }
+    if (proc.exitCode !== null) throw new Error(`server exited: ${stderr}`);
+    await sleep(100);
+  }
+  throw new Error(`server did not start: ${stderr}`);
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const sockets = []; // sab sockets yaad rakho, test fail ho tab bhi band kar sakein
-export const connect = () => new Promise((r) => { const s = io(SERVER, { forceNew: true, transports: ["websocket"] }); sockets.push(s); s.on("connect", () => r(s)); });
-export const closeAll = () => sockets.forEach((s) => s.close());
-export const emit = (s, ev, data) => new Promise((r) => (data === undefined ? s.emit(ev, r) : s.emit(ev, data, r)));
-// event ka wait karo (optional filter), 3s me na aaye to fail
-export const once = (s, ev, match = () => true) => new Promise((resolve, reject) => {
-  const t = setTimeout(() => { s.off(ev, h); reject(new Error("event nahi aaya: " + ev)); }, 3000);
-  const h = (d) => { if (match(d)) { clearTimeout(t); s.off(ev, h); resolve(d); } };
-  s.on(ev, h);
-});
 
-let n = 0;
-export const newRoom = () => `t${Date.now() % 1e6}${n++}`; // har test ka alag room
+const sockets = new Set();
 
-// ek nakli user: join karo aur uska Yjs doc rakho (jaise browser rakhta hai)
-export async function user(roomId, name, opts = {}) {
-  const s = await connect();
-  const res = await emit(s, "join-room", { roomId, name, key: opts.key || "k-" + name, tab: opts.tab || "t-" + name, hostToken: opts.hostToken });
-  if (res.error) return { s, res, error: res.error };
+export function connect(url, options = {}) {
+  return new Promise((resolve, reject) => {
+    const s = io(url, { forceNew: true, transports: ["websocket"], reconnection: false, ...options });
+    sockets.add(s);
+    s.once("connect", () => resolve(s));
+    s.once("connect_error", reject);
+  });
+}
+
+export function closeAll() {
+  for (const s of sockets) s.close();
+  sockets.clear();
+}
+
+/** Emits an event and resolves with the acknowledgement. */
+export const emit = (s, event, data) =>
+  new Promise((resolve) => (data === undefined ? s.emit(event, resolve) : s.emit(event, data, resolve)));
+
+/** Waits for `event` (optionally matching a predicate) for up to `timeout` ms. */
+export const once = (s, event, match = () => true, timeout = 3000) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      s.off(event, handler);
+      reject(new Error(`event not received: ${event}`));
+    }, timeout);
+    const handler = (payload) => {
+      if (!match(payload)) return;
+      clearTimeout(timer);
+      s.off(event, handler);
+      resolve(payload);
+    };
+    s.on(event, handler);
+  });
+
+/** Resolves true if `event` arrives within `ms`, false otherwise. */
+export const receives = (s, event, ms = 250) =>
+  once(s, event, () => true, ms).then(
+    () => true,
+    () => false,
+  );
+
+let counter = 0;
+const id = (prefix) => `${prefix}-${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+/** A simulated browser: joins a room and keeps a Yjs document in sync, like the real client. */
+export async function joinAs(url, roomId, name, { hostToken, clientKey = id("key"), tabId = id("tab"), lastCode } = {}) {
+  const s = await connect(url);
+  const res = await emit(s, "join-room", { roomId, name, clientKey, tabId, hostToken, lastCode });
+  if (res.error) return { s, res, error: res.error, code: res.code };
   const doc = new Y.Doc();
   Y.applyUpdate(doc, new Uint8Array(res.yState), "remote");
-  doc.on("update", (u, origin) => origin !== "remote" && s.emit("y-update", u));
-  s.on("y-update", (u) => Y.applyUpdate(doc, new Uint8Array(u), "remote"));
+  doc.on("update", (update, origin) => origin !== "remote" && s.emit("y-update", update));
+  s.on("y-update", (update) => Y.applyUpdate(doc, new Uint8Array(update), "remote"));
   let users = res.users;
-  s.on("users", (u) => (users = u));
-  return { s, res, doc, text: doc.getText("code"), get users() { return users; } };
+  s.on("users", (list) => (users = list));
+  return {
+    s,
+    res,
+    me: res.me,
+    clientKey,
+    tabId,
+    doc,
+    text: doc.getText("code"),
+    get users() {
+      return users;
+    },
+    find: (name) => users.find((u) => u.name === name),
+  };
+}
+
+/** Creates a room and joins it as the host. */
+export async function createRoomAsHost(url, name = "Host") {
+  const s = await connect(url);
+  const { roomId, hostToken } = await emit(s, "create-room");
+  s.close();
+  const host = await joinAs(url, roomId, name, { hostToken });
+  return Object.assign(host, { roomId, hostToken });
 }

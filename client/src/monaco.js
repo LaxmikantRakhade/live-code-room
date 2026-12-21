@@ -1,11 +1,11 @@
-// Monaco editor ko CDN ki jagah apne app ke saath load karo (CDN block ho to bhi editor chale).
-// Poora "monaco-editor" ~80 languages + TypeScript/CSS/HTML/JSON services laata hai (4.5 MB).
-// Humein sirf 5 languages chahiye, isliye sirf editor core + kaam ke features + 4 tokenizers import karte hain.
+// Bundles Monaco with the app instead of loading it from a CDN (works offline and under a strict CSP).
+// The full "monaco-editor" package ships ~80 languages plus TypeScript/CSS/HTML/JSON services (4.5 MB).
+// We only need five languages, so we import the editor core, the features we use and four tokenizers.
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker.js?worker";
 import { loader } from "@monaco-editor/react";
 
-// Editor ke features (VS Code jaise)
+// Editor features
 import "monaco-editor/esm/vs/editor/browser/coreCommands.js";
 import "monaco-editor/esm/vs/editor/browser/widget/codeEditor/codeEditorWidget.js";
 import "monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css";
@@ -23,10 +23,10 @@ import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
 import "monaco-editor/esm/vs/editor/contrib/indentation/browser/indentation.js";
 import "monaco-editor/esm/vs/editor/contrib/linesOperations/browser/linesOperations.js"; // Alt+Up/Down
 import "monaco-editor/esm/vs/editor/contrib/multicursor/browser/multicursor.js";
-import "monaco-editor/esm/vs/editor/contrib/readOnlyMessage/browser/contribution.js"; // viewer ko "read only" msg
+import "monaco-editor/esm/vs/editor/contrib/readOnlyMessage/browser/contribution.js"; // "read-only" hint for viewers
 import "monaco-editor/esm/vs/editor/contrib/smartSelect/browser/smartSelect.js";
 import "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2.js";
-import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js"; // word suggestions
+import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js"; // word-based suggestions
 import "monaco-editor/esm/vs/editor/contrib/tokenization/browser/tokenization.js";
 import "monaco-editor/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js";
 import "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js";
@@ -34,14 +34,14 @@ import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneGot
 import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js"; // F1
 import "monaco-editor/esm/vs/editor/common/standaloneStrings.js";
 
-// Sirf hamari languages ke rang (syntax highlighting). cpp wali file "c" aur "cpp" dono register karti hai.
+// Syntax highlighting for our languages only. The cpp definition registers both "c" and "cpp".
 import "monaco-editor/esm/vs/languages/definitions/cpp/register.js";
 import "monaco-editor/esm/vs/languages/definitions/java/register.js";
 import "monaco-editor/esm/vs/languages/definitions/python/register.js";
 import "monaco-editor/esm/vs/languages/definitions/javascript/register.js";
 
-// Editor ka background kaam (word suggestions, diff) alag worker thread me, UI atke nahi
+// Background work (word suggestions, diffing) runs in a web worker so the UI stays responsive.
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
-loader.config({ monaco }); // @monaco-editor/react ko bolo: yahi monaco use karo
+loader.config({ monaco }); // Make @monaco-editor/react use this bundled instance.
 export default monaco;

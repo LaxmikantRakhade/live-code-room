@@ -1,57 +1,75 @@
-// Room ki chat + "X likh raha hai..." indicator
+// Room chat with a typing indicator.
 import { useEffect, useRef, useState } from "react";
 import { socket } from "../socket";
 
-const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); // 10:45 jaisa
+const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export default function Chat({ messages, me }) {
-  const [text, setText] = useState(""); // jo likh rahe hain
-  const [typing, setTyping] = useState(""); // kaun likh raha hai
+  const [text, setText] = useState("");
+  const [typing, setTyping] = useState("");
   const listRef = useRef(null);
-  const lastTyping = useRef(0); // typing event baar-baar na bheje
+  const lastTypingSent = useRef(0);
 
-  useEffect(() => { // naya message aaye to neeche scroll
+  useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
   useEffect(() => {
-    let id;
-    const onTyping = (who) => { setTyping(who); clearTimeout(id); id = setTimeout(() => setTyping(""), 2000); }; // 2 sec baad hatao
+    let timeout;
+    const onTyping = (who) => {
+      setTyping(who);
+      clearTimeout(timeout);
+      timeout = setTimeout(() => setTyping(""), 2000);
+    };
     socket.on("typing", onTyping);
-    return () => { socket.off("typing", onTyping); clearTimeout(id); };
+    return () => {
+      socket.off("typing", onTyping);
+      clearTimeout(timeout);
+    };
   }, []);
 
   function onChange(e) {
     setText(e.target.value);
-    if (Date.now() - lastTyping.current > 1500) { socket.emit("typing"); lastTyping.current = Date.now(); } // 1.5 sec me ek baar
+    if (Date.now() - lastTypingSent.current > 1500) {
+      socket.emit("typing");
+      lastTypingSent.current = Date.now();
+    }
   }
 
   function send(e) {
-    e.preventDefault(); // page reload na ho
+    e.preventDefault();
     if (!text.trim()) return;
-    socket.emit("chat", text); // server ko bheja, server sabko bhejega (mujhe bhi)
+    socket.emit("chat", text);
     setText("");
   }
 
   return (
-    <aside className="chat">
+    <aside className="chat" aria-label="Chat">
       <h3>Chat</h3>
-      <ul ref={listRef}>
-        {messages.length === 0 && <li className="muted">Abhi koi message nahi</li>}
-        {messages.map((m) => m.system
-          ? <li key={m.id} className="system">{m.text}</li>
-          : (
+      <ul ref={listRef} aria-live="polite">
+        {messages.length === 0 && <li className="muted">No messages yet</li>}
+        {messages.map((m) =>
+          m.system ? (
+            <li key={m.id} className="system">
+              {m.text}
+            </li>
+          ) : (
             <li key={m.id} className={m.from === me?.id ? "mine" : ""}>
-              <span className="who" style={{ color: m.color }}>{m.name}</span>
-              <span className="when">{time(m.time)}</span>
+              <span className="who" style={{ color: m.color }}>
+                {m.name}
+              </span>
+              <span className="when">{formatTime(m.time)}</span>
               <p>{m.text}</p>
             </li>
-          ))}
+          ),
+        )}
       </ul>
-      <p className="typing">{typing && `${typing} likh raha hai...`}</p>
+      <p className="typing">{typing && `${typing} is typing...`}</p>
       <form onSubmit={send}>
-        <input id="chat-input" value={text} onChange={onChange} maxLength={500} placeholder="Message likho..." />
-        <button type="submit">Send</button>
+        <input id="chat-input" aria-label="Message" value={text} onChange={onChange} maxLength={500} placeholder="Write a message..." autoComplete="off" />
+        <button type="submit" disabled={!text.trim()}>
+          Send
+        </button>
       </form>
     </aside>
   );

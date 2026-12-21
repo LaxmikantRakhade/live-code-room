@@ -1,16 +1,22 @@
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Routes, Route } from "react-router-dom"; // alag-alag page (URL) ke liye
-import "./monaco"; // editor apne app se load (CDN nahi)
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import "./monaco";
 import "./index.css";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import Home from "./pages/Home.jsx";
+import NotFound from "./pages/NotFound.jsx";
 import Room from "./pages/Room.jsx";
 
+// StrictMode is intentionally not used: in development it mounts effects twice, which joins and leaves
+// the room twice and produces misleading "joined / left" chat messages.
 createRoot(document.getElementById("root")).render(
-  // StrictMode hataya: dev me wo effect 2 baar chalata hai, jisse room me "aaye/gaye/aaye" message aate the
-  <BrowserRouter>
-    <Routes>
-      <Route path="/" element={<Home />} /> {/* home page: room banao / join karo */}
-      <Route path="/room/:roomId" element={<Room />} /> {/* room ka page, :roomId link se aata hai */}
-    </Routes>
-  </BrowserRouter>
+  <ErrorBoundary>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/room/:roomId" element={<Room />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  </ErrorBoundary>,
 );
