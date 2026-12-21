@@ -50,9 +50,9 @@ describe("Room", () => {
 
   test("chat history is capped", () => {
     const room = new Room("aaaaaa", { hostToken: "t" });
-    for (let i = 0; i < 150; i++) room.addMessage({ text: String(i) });
-    assert.equal(room.messages.length, 100);
-    assert.equal(room.messages[0].text, "50");
+    for (let i = 0; i < 150; i++) room.chat.addSystem(String(i));
+    assert.equal(room.chat.messages.length, 100);
+    assert.equal(room.chat.messages[0].text, "50");
   });
 });
 

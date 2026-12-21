@@ -36,7 +36,7 @@ export const config = Object.freeze({
     maxDocChars: 250_000,
     maxStdinChars: 10_000,
     maxQuestionChars: 5_000,
-    maxChatChars: 500,
+    maxChatChars: 1_000,
     maxNameChars: 24,
     chatHistory: 100,
     maxSocketPayloadBytes: 256 * 1024,

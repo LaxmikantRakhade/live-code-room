@@ -2,6 +2,7 @@
 
 import crypto from "node:crypto";
 import * as Y from "yjs";
+import { ChatLog } from "./chat.js";
 import { config } from "./config.js";
 
 const { limits } = config;
@@ -71,7 +72,7 @@ export class Room {
 
     this.question = "";
     this.language = "javascript";
-    this.messages = [];
+    this.chat = new ChatLog();
     this.timer = { duration: 45 * 60, remaining: 45 * 60, running: false, endsAt: null };
     this.settings = { maxPeople: limits.maxPeoplePerRoom, maxEditors: limits.maxParticipantsPerRoom };
 
@@ -135,11 +136,13 @@ export class Room {
 
     const user = {
       id: socketId,
+      uid: hash(`${this.id}:${clientKey}`).toString("hex").slice(0, 16), // stable across refreshes, does not reveal the key
       name,
       color: COLORS.find((c) => !usedColors.has(c)) || COLORS[this.users.size % COLORS.length],
       role,
       inCall: false,
       muted: false,
+      readSeq: 0,
     };
     this.users.set(socketId, user);
     this.sessions.set(socketId, { clientKey, tabId });
@@ -198,13 +201,6 @@ export class Room {
     if (session) this.banned.add(session.clientKey);
   }
 
-  addMessage(message) {
-    const msg = { id: crypto.randomUUID(), time: Date.now(), ...message };
-    this.messages.push(msg);
-    if (this.messages.length > limits.chatHistory) this.messages.shift();
-    return msg;
-  }
-
   timerState() {
     const t = this.timer;
     const remaining = t.running ? Math.max(0, Math.round((t.endsAt - Date.now()) / 1000)) : t.remaining;
@@ -246,7 +242,7 @@ export class Room {
       yState: Y.encodeStateAsUpdate(this.doc),
       question: this.question,
       language: this.language,
-      messages: this.messages,
+      messages: this.chat.messages,
       timer: this.timerState(),
       settings: this.settings,
       limits: { people: limits.maxPeoplePerRoom, editors: limits.maxParticipantsPerRoom },

@@ -1,18 +1,56 @@
-// Room chat with a typing indicator.
+// Room chat: emoji, replies, reactions, editing, deleting and read receipts.
 import { useEffect, useRef, useState } from "react";
 import { socket } from "../socket";
+import ChatMessage from "./ChatMessage.jsx";
+import EmojiPicker from "./EmojiPicker.jsx";
 
-const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const MAX_CHARS = 1000;
+const EDIT_MINUTES = 15; // enforced by the server
 
-export default function Chat({ messages, me }) {
+export default function Chat({ messages, me, users }) {
   const [text, setText] = useState("");
   const [typing, setTyping] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [reactingId, setReactingId] = useState(null); // message whose quick reactions are open
+  const [picker, setPicker] = useState(null); // null, "text", or the id of the message to react to
+  const [atBottom, setAtBottom] = useState(true);
+  const [onScreen, setOnScreen] = useState(false);
+  const [pageVisible, setPageVisible] = useState(!document.hidden);
+  const [readSeq, setReadSeq] = useState(0);
   const listRef = useRef(null);
+  const inputRef = useRef(null);
   const lastTypingSent = useRef(0);
 
+  const last = messages.at(-1);
+  const others = users.filter((u) => u.uid !== me?.uid);
+  const reading = atBottom && onScreen && pageVisible;
+  const latestSeq = last?.seq ?? 0;
+  if (reading && readSeq !== latestSeq) setReadSeq(latestSeq);
+  const unread = messages.filter((m) => !m.system && m.from !== me?.uid && m.seq > readSeq).length;
+
+  const scrollToBottom = () => listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+
+  // Follow new messages, but leave people alone while they read older ones.
+  const lastIsMine = !!last && last.from === me?.uid;
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
-  }, [messages]);
+    if (atBottom || lastIsMine) scrollToBottom();
+  }, [last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (reading && latestSeq) socket.emit("chat-read", latestSeq);
+  }, [reading, latestSeq, me?.id]);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting), { threshold: 0.3 });
+    observer.observe(listRef.current);
+    const onVisibility = () => setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     let timeout;
@@ -28,25 +66,101 @@ export default function Chat({ messages, me }) {
     };
   }, []);
 
+  useEffect(() => {
+    const el = inputRef.current;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, 130)}px`;
+  }, [text]);
+
+  function onScroll() {
+    const el = listRef.current;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+  }
+
   function onChange(e) {
     setText(e.target.value);
-    if (Date.now() - lastTypingSent.current > 1500) {
+    if (!editing && Date.now() - lastTypingSent.current > 1500) {
       socket.emit("typing");
       lastTypingSent.current = Date.now();
     }
   }
 
-  function send(e) {
-    e.preventDefault();
-    if (!text.trim()) return;
-    socket.emit("chat", text);
-    setText("");
+  function reset() {
+    if (editing) setText("");
+    setEditing(null);
+    setReplyTo(null);
   }
+
+  function send(e) {
+    e?.preventDefault();
+    if (!text.trim()) return;
+    if (editing) socket.emit("chat-edit", { id: editing.id, text });
+    else socket.emit("chat", { text, replyTo: replyTo?.id });
+    setText("");
+    setEditing(null);
+    setReplyTo(null);
+    setPicker(null);
+    inputRef.current?.focus();
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
+    else if (e.key === "Escape") reset();
+  }
+
+  function react(id, emoji) {
+    socket.emit("chat-react", { id, emoji });
+    setReactingId(null);
+    setPicker(null);
+  }
+
+  function insertEmoji(emoji) {
+    const el = inputRef.current;
+    const start = el.selectionStart ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(el.selectionEnd ?? start);
+    if (next.length > MAX_CHARS) return;
+    setText(next);
+    requestAnimationFrame(() => el.setSelectionRange(start + emoji.length, start + emoji.length));
+  }
+
+  function startReply(message) {
+    if (editing) setText("");
+    setEditing(null);
+    setReplyTo(message);
+    inputRef.current?.focus();
+  }
+
+  function startEdit(message) {
+    if (Date.now() - message.time > EDIT_MINUTES * 60_000) {
+      window.alert(`Messages can only be edited within ${EDIT_MINUTES} minutes.`);
+      return;
+    }
+    setReplyTo(null);
+    setEditing(message);
+    setText(message.text);
+    inputRef.current?.focus();
+  }
+
+  function remove(message) {
+    if (!window.confirm("Delete this message for everyone?")) return;
+    socket.emit("chat-delete", { id: message.id });
+    if (editing?.id === message.id || replyTo?.id === message.id) reset();
+  }
+
+  function jumpTo(id) {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1200);
+  }
+
+  const context = editing || replyTo;
 
   return (
     <aside className="chat" aria-label="Chat">
       <h3>Chat</h3>
-      <ul ref={listRef} aria-live="polite">
+      <ul ref={listRef} onScroll={onScroll} aria-live="polite">
         {messages.length === 0 && <li className="muted">No messages yet</li>}
         {messages.map((m) =>
           m.system ? (
@@ -54,23 +168,66 @@ export default function Chat({ messages, me }) {
               {m.text}
             </li>
           ) : (
-            <li key={m.id} className={m.from === me?.id ? "mine" : ""}>
-              <span className="who" style={{ color: m.color }}>
-                {m.name}
-              </span>
-              <span className="when">{formatTime(m.time)}</span>
-              <p>{m.text}</p>
-            </li>
+            <ChatMessage
+              key={m.id}
+              message={m}
+              me={me}
+              others={others}
+              reacting={reactingId === m.id}
+              onToggleReacting={() => setReactingId(reactingId === m.id ? null : m.id)}
+              onReact={(emoji) => react(m.id, emoji)}
+              onMoreEmoji={() => setPicker(m.id)}
+              onReply={() => startReply(m)}
+              onEdit={() => startEdit(m)}
+              onDelete={() => remove(m)}
+              onJump={jumpTo}
+            />
           ),
         )}
       </ul>
-      <p className="typing">{typing && `${typing} is typing...`}</p>
-      <form onSubmit={send}>
-        <input id="chat-input" aria-label="Message" value={text} onChange={onChange} maxLength={500} placeholder="Write a message..." autoComplete="off" />
-        <button type="submit" disabled={!text.trim()}>
-          Send
-        </button>
-      </form>
+
+      <div className="composer">
+        {!atBottom && (
+          <button className="jump" onClick={scrollToBottom}>
+            {unread ? `${unread} new ${unread === 1 ? "message" : "messages"} ↓` : "Latest ↓"}
+          </button>
+        )}
+        <p className="typing">{typing && `${typing} is typing...`}</p>
+        {picker && (
+          <EmojiPicker title={picker === "text" ? "Add emoji" : "Choose a reaction"} onPick={(emoji) => (picker === "text" ? insertEmoji(emoji) : react(picker, emoji))} onClose={() => setPicker(null)} />
+        )}
+        {context && (
+          <div className="context">
+            <div>
+              <b>{editing ? "Editing message" : `Replying to ${replyTo.name}`}</b>
+              <span>{context.text}</span>
+            </div>
+            <button onClick={reset} aria-label="Cancel">
+              ✕
+            </button>
+          </div>
+        )}
+        <form onSubmit={send}>
+          <button type="button" className="emoji-btn" onClick={() => setPicker(picker === "text" ? null : "text")} aria-expanded={picker === "text"} aria-label="Emoji">
+            🙂
+          </button>
+          <textarea
+            id="chat-input"
+            ref={inputRef}
+            rows={1}
+            aria-label="Message"
+            value={text}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+            maxLength={MAX_CHARS}
+            placeholder="Message"
+            title="Shift + Enter for a new line. *bold*, _italic_, ~strike~, `code`"
+          />
+          <button type="submit" disabled={!text.trim()}>
+            {editing ? "Save" : "Send"}
+          </button>
+        </form>
+      </div>
     </aside>
   );
 }

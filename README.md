@@ -10,7 +10,8 @@ A real-time coding interview room. Create a room, share the link, and write and 
 - Run C, C++, Java, Python and JavaScript with program input; output is shared with the room
 - Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
 - Host controls: editor and viewer roles, room limits, removing people
-- Interview question, chat and a shared timer
+- Chat with emoji, reactions, replies, editing, deleting, read receipts and text formatting
+- Interview question and a shared timer
 - Reconnects automatically and survives page refreshes
 
 ## Tech stack

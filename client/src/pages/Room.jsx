@@ -101,6 +101,8 @@ export default function Room() {
 
     const onConnect = () => join();
     const onChat = (msg) => setMessages((list) => [...list.slice(-99), msg]);
+    const onChatUpdate = (msg) => setMessages((list) => list.map((m) => (m.id === msg.id ? msg : m)));
+    const onChatRead = ({ id, seq }) => setUsers((list) => list.map((u) => (u.id === id ? { ...u, readSeq: seq } : u)));
     const onRunStart = ({ by }) => setOutput({ pending: true, by, lines: [] });
     const onKicked = () => setError({ message: "The host removed you from this room.", code: "BANNED" });
     const onNotice = ({ text }) => setNotice(text);
@@ -112,6 +114,8 @@ export default function Room() {
     socket.on("question", setQuestion);
     socket.on("language-change", setLanguage);
     socket.on("chat", onChat);
+    socket.on("chat-update", onChatUpdate);
+    socket.on("chat-read", onChatRead);
     socket.on("timer", onTimer);
     socket.on("run-start", onRunStart);
     socket.on("run-output", setOutput);
@@ -127,6 +131,8 @@ export default function Room() {
       socket.off("question", setQuestion);
       socket.off("language-change", setLanguage);
       socket.off("chat", onChat);
+      socket.off("chat-update", onChatUpdate);
+      socket.off("chat-read", onChatRead);
       socket.off("timer", onTimer);
       socket.off("run-start", onRunStart);
       socket.off("run-output", setOutput);
@@ -396,7 +402,7 @@ export default function Room() {
           </div>
           <Output output={output} onClear={() => setOutput(null)} stdin={stdin} setStdin={setStdin} canRun={canEdit} />
         </div>
-        <Chat messages={messages} me={me} />
+        <Chat messages={messages} me={myself} users={users} />
       </section>
     </div>
   );

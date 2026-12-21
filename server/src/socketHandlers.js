@@ -38,7 +38,7 @@ export function attachSocketHandlers(io) {
   const broadcastUsers = (room) => io.to(room.id).emit("users", room.list());
 
   function systemMessage(room, text) {
-    io.to(room.id).emit("chat", room.addMessage({ system: true, text }));
+    io.to(room.id).emit("chat", room.chat.addSystem(text));
   }
 
   /** Takes a user out of the voice call, e.g. after losing edit access. */
@@ -287,11 +287,40 @@ export function attachSocketHandlers(io) {
 
     // ---------- chat and timer ----------
 
-    on("chat", (text) => {
+    on("chat", (data) => {
       const user = me();
-      const message = sanitize.text(text, limits.maxChatChars).trim();
-      if (!room || !user || !message) return;
-      io.to(room.id).emit("chat", room.addMessage({ from: user.id, name: user.name, color: user.color, text: message }));
+      const message = user && room.chat.send(user, data);
+      if (message) io.to(room.id).emit("chat", message);
+    });
+
+    const sendUpdates = (messages) => {
+      for (const message of messages) io.to(room.id).emit("chat-update", message);
+    };
+
+    on("chat-react", (data) => {
+      const user = me();
+      if (!user || !isObject(data)) return;
+      const message = room.chat.react(user, data);
+      if (message) sendUpdates([message]);
+    });
+
+    on("chat-edit", (data) => {
+      const user = me();
+      if (user && isObject(data)) sendUpdates(room.chat.edit(user, data));
+    });
+
+    on("chat-delete", (data) => {
+      const user = me();
+      if (user && isObject(data)) sendUpdates(room.chat.remove(user, data, { isHost: isHost(user) }));
+    });
+
+    on("chat-read", (seq) => {
+      const user = me();
+      if (!user) return;
+      const next = room.chat.readPosition(seq, user.readSeq);
+      if (next === user.readSeq) return;
+      user.readSeq = next;
+      io.to(room.id).emit("chat-read", { id: user.id, seq: next });
     });
 
     on("typing", () => {
