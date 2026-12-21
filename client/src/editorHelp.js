@@ -38,26 +38,26 @@ for (const [language, { keywords, builtins, members, snippets }] of Object.entri
       };
     },
   });
-
-  monaco.languages.registerCodeActionProvider(language, {
-    provideCodeActions(model, _range, context) {
-      const actions = [];
-      for (const marker of context.markers) {
-        const wrong = model.getValueInRange(marker);
-        const right = typeof marker.code === "string" && marker.code ? marker.code : closestWord(wrong, language, model.getValue());
-        if (!/^\w+$/.test(wrong) || !right || right === wrong) continue;
-        actions.push({
-          title: `Change to '${right}'`,
-          kind: "quickfix",
-          diagnostics: [marker],
-          isPreferred: true,
-          edit: { edits: [{ resource: model.uri, versionId: model.getVersionId(), textEdit: { range: monaco.Range.lift(marker), text: right } }] },
-        });
-      }
-      return { actions, dispose() {} };
-    },
-  });
 }
+
+const quickFixes = (language) => ({
+  provideCodeActions(model, _range, context) {
+    const actions = [];
+    for (const marker of context.markers) {
+      const wrong = model.getValueInRange(marker);
+      const right = typeof marker.code === "string" && marker.code ? marker.code : closestWord(wrong, language, model.getValue());
+      if (!/^\w+$/.test(wrong) || !right || right === wrong) continue;
+      actions.push({
+        title: `Change to '${right}'`,
+        kind: "quickfix",
+        diagnostics: [marker],
+        isPreferred: true,
+        edit: { edits: [{ resource: model.uri, versionId: model.getVersionId(), textEdit: { range: monaco.Range.lift(marker), text: right } }] },
+      });
+    }
+    return { actions, dispose() {} };
+  },
+});
 
 /** Underlines the errors found in a run's output. */
 export function showProblems(model, language, outputLines) {
@@ -127,7 +127,27 @@ function autoCorrect(editor) {
   });
 }
 
+/**
+ * Monaco decides whether quick fixes are available when providers change, and skips read-only editors.
+ * Registering again when the editor becomes editable makes it look again.
+ */
+function offerQuickFixes(editor) {
+  const register = () => Object.keys(LANGUAGE_WORDS).map((language) => monaco.languages.registerCodeActionProvider(language, quickFixes(language)));
+  let providers = register();
+  const listener = editor.onDidChangeConfiguration((e) => {
+    if (!e.hasChanged(monaco.editor.EditorOption.readOnly)) return;
+    providers.forEach((p) => p.dispose());
+    providers = register();
+  });
+  return {
+    dispose() {
+      listener.dispose();
+      providers.forEach((p) => p.dispose());
+    },
+  };
+}
+
 export function attachEditorHelp(editor) {
-  const parts = [autoCorrect(editor), trackProblems(editor.getModel())];
+  const parts = [autoCorrect(editor), trackProblems(editor.getModel()), offerQuickFixes(editor)];
   return () => parts.forEach((p) => p.dispose());
 }
