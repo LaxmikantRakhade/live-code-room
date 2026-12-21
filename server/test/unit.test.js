@@ -43,7 +43,10 @@ describe("Room", () => {
     assert.equal(room.timerAction("pause"), false, "nothing to pause");
     assert.equal(room.timerAction("start"), true);
     assert.equal(room.timerState().running, true);
-    assert.equal(room.timerAction("set", 12), false);
+    assert.equal(room.timerAction("set", 0), false);
+    assert.equal(room.timerAction("set", 12.5), false);
+    assert.equal(room.timerAction("set", 301), false);
+    assert.equal(room.timerAction("set", 12), true);
     assert.equal(room.timerAction("set", 15), true);
     assert.deepEqual(room.timerState(), { duration: 900, remaining: 900, running: false });
   });

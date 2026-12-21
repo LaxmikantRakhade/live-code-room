@@ -10,6 +10,7 @@ import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tab
 import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
 import Chat from "../components/Chat.jsx";
 import HostPanel from "../components/HostPanel.jsx";
+import MeetingSchedule from "../components/MeetingSchedule.jsx";
 import Output from "../components/Output.jsx";
 import PeopleList from "../components/PeopleList.jsx";
 import Question from "../components/Question.jsx";
@@ -64,6 +65,7 @@ export default function Room() {
   const [limits, setLimits] = useState(null);
   const preferences = useSettings();
   const [showPreferences, setShowPreferences] = useState(false);
+  const [showSchedule, setShowSchedule] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
   const [language, setLanguage] = useState("javascript");
@@ -408,7 +410,7 @@ export default function Room() {
         </div>
         <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
-        {timer && <Timer timer={timer} canControl={canEdit} startsAt={startsAt} />}
+        {timer && <Timer timer={timer} canControl={canEdit} startsAt={startsAt} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
         <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
         <button className="gear" onClick={() => setShowPreferences(true)} aria-label="Settings" title="Settings (Ctrl/Cmd + ,)">
           ⚙
@@ -423,7 +425,8 @@ export default function Room() {
         </button>
       </header>
       {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
-      {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} timer={timer} startsAt={startsAt} onClose={() => setShowSettings(false)} />}
+      {showSchedule && isHost && timer && <MeetingSchedule startsAt={startsAt} timer={timer} onClose={() => setShowSchedule(false)} />}
+      {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} onClose={() => setShowSettings(false)} />}
 
       <section className="workspace">
         <div className="editor-col">

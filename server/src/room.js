@@ -8,7 +8,8 @@ import { config } from "./config.js";
 const { limits } = config;
 
 export const ROLES = Object.freeze({ HOST: "host", EDITOR: "editor", VIEWER: "viewer" });
-export const TIMER_PRESETS = Object.freeze([15, 30, 45, 60, 90]);
+const MAX_TIMER_MINUTES = 300;
+const validMinutes = (minutes) => Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMER_MINUTES;
 
 const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
 
@@ -193,7 +194,7 @@ export class Room {
     const ahead = startsAt - Date.now();
     if (!Number.isInteger(startsAt) || ahead <= 0) return "Choose a start time in the future.";
     if (ahead > limits.maxScheduleAheadMs) return "The meeting can be planned up to 7 days ahead.";
-    if (!TIMER_PRESETS.includes(minutes)) return "Choose one of the listed durations.";
+    if (!validMinutes(minutes)) return "Choose a length from 1 to 300 minutes.";
     this.timerAction("set", minutes);
     this.startsAt = startsAt;
     return null;
@@ -211,7 +212,7 @@ export class Room {
   /** Brings back what the host's browser remembers after the server lost the room. */
   restore({ settings, startsAt, minutes }) {
     this.updateSettings(settings && typeof settings === "object" ? settings : {});
-    if (!Number.isInteger(startsAt) || !TIMER_PRESETS.includes(minutes)) return;
+    if (!Number.isInteger(startsAt) || !validMinutes(minutes)) return;
     if (startsAt > Date.now()) {
       this.setSchedule({ startsAt, minutes });
       return;
@@ -264,7 +265,7 @@ export class Room {
       t.running = false;
       t.remaining = t.duration;
       t.endsAt = null;
-    } else if (action === "set" && TIMER_PRESETS.includes(minutes)) {
+    } else if (action === "set" && validMinutes(minutes)) {
       t.duration = minutes * 60;
       t.remaining = t.duration;
       t.running = false;

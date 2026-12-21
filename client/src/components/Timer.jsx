@@ -5,7 +5,7 @@ import { socket } from "../socket";
 const PRESETS = [15, 30, 45, 60, 90];
 const format = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-export default function Timer({ timer, canControl, startsAt }) {
+export default function Timer({ timer, canControl, startsAt, onSetTime }) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -44,9 +44,10 @@ export default function Timer({ timer, canControl, startsAt }) {
           ↺
         </button>
       )}
-      {canControl && (
+      {onSetTime && <button onClick={onSetTime}>Set time</button>}
+      {canControl && !onSetTime && (
         <select value={timer.duration / 60} onChange={(e) => send("set", Number(e.target.value))} aria-label="Timer duration" disabled={timer.running}>
-          {PRESETS.map((m) => (
+          {[...new Set([...PRESETS, timer.duration / 60])].sort((a, b) => a - b).map((m) => (
             <option key={m} value={m}>
               {m} min
             </option>

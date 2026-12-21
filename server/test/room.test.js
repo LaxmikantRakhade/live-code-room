@@ -271,7 +271,7 @@ describe("chat and timer", () => {
     const preset = once(viewer.s, "timer");
     host.s.emit("timer", { action: "set", minutes: 30 });
     assert.deepEqual(await preset, { duration: 1800, remaining: 1800, running: false });
-    host.s.emit("timer", { action: "set", minutes: 7 });
+    host.s.emit("timer", { action: "set", minutes: 301 });
     assert.equal(await receives(viewer.s, "timer"), false, "only preset durations are accepted");
   });
 });
@@ -282,7 +282,7 @@ describe("planned meetings", () => {
     const guest = await joinAs(url, host.roomId, "Guest");
     assert.match((await emit(guest.s, "schedule", { startsAt: Date.now() + 5000, minutes: 30 })).error, /host/);
     assert.match((await emit(host.s, "schedule", { startsAt: Date.now() - 5000, minutes: 30 })).error, /future/);
-    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 5000, minutes: 7 })).error, /durations/);
+    assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 5000, minutes: 0 })).error, /length/);
     assert.match((await emit(host.s, "schedule", { startsAt: Date.now() + 8 * 86_400_000, minutes: 30 })).error, /7 days/);
 
     const startsAt = Date.now() + 1200;

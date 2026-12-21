@@ -1,11 +1,10 @@
 // Host-only settings: room limits, editor/viewer roles and removing people.
 import { useEffect, useState } from "react";
 import { request } from "../socket";
-import MeetingSchedule from "./MeetingSchedule.jsx";
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-export default function HostPanel({ users, settings, limits, timer, startsAt, onClose }) {
+export default function HostPanel({ users, settings, limits, onClose }) {
   const [error, setError] = useState("");
   const [confirmKick, setConfirmKick] = useState(null);
 
@@ -60,8 +59,6 @@ export default function HostPanel({ users, settings, limits, timer, startsAt, on
             <small>{editors} editing now</small>
           </label>
         </div>
-
-        <MeetingSchedule key={`${startsAt}-${timer.duration}`} startsAt={startsAt} timer={timer} onSave={(plan) => handle("schedule", plan)} />
 
         <label className="toggle">
           <input type="checkbox" checked={settings.allowScreenshots} onChange={(e) => handle("settings", { allowScreenshots: e.target.checked })} />
