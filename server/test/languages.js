@@ -55,6 +55,7 @@ await sleep(6000); // let the rate limit recover
 check("no network", await python(host, `import socket\n${attempt('socket.create_connection(("1.1.1.1", 80), 2)')}\n${attempt("socket.socket(socket.AF_INET6)")}`), "blocked\nblocked");
 check("no new namespaces", await python(host, 'import ctypes\nprint(ctypes.CDLL(None).unshare(0x10000000))'), "-1");
 check("the server's environment is hidden", await python(host, attempt('open(f"/proc/{__import__(\'os\').getppid()}/environ").read()')), "blocked");
+await sleep(6000);
 const other = await createRoomAsHost(process.argv[2]);
 const [seen] = await Promise.all([
   python(other, `import glob, time\ntime.sleep(1.5)\nmine = __file__\nfor f in glob.glob("/tmp/lcr-*/*"):\n    if f != mine: print("found", f)\nfor d in glob.glob("/tmp/lcr-*"):\n    if not mine.startswith(d):\n        ${attempt("print(glob.os.listdir(d))").replaceAll("\n", "\n        ")}`),
