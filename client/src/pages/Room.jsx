@@ -1,6 +1,7 @@
 // Room page: question, editor, output, chat, voice call and timer.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import "../monaco";
 import Editor from "@monaco-editor/react";
 import { MonacoBinding } from "y-monaco";
 import { createCollab } from "../collab";

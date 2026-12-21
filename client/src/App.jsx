@@ -1,0 +1,24 @@
+// Routes.
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import Home from "./pages/Home.jsx";
+import NotFound from "./pages/NotFound.jsx";
+
+// The editor is large, so it is a separate download: the home page appears at once and fetches it in the background.
+const loadRoom = () => import("./pages/Room.jsx");
+const Room = lazy(loadRoom);
+setTimeout(() => loadRoom().catch(() => {}), 1000);
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Suspense fallback={<p className="home muted">Loading the room...</p>}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/room/:roomId" element={<Room />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  );
+}

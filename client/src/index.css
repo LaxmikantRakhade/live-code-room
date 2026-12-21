@@ -211,7 +211,7 @@ button.danger { background: var(--bad-bg); border-color: var(--bad-line); color:
 .q-actions .primary { padding: 6px 12px; }
 
 /* keep remote cursor labels visible above the first line */
-.monaco-editor .view-overlays, .monaco-editor .view-lines { overflow: visible; }
+:root .monaco-editor .view-overlays, :root .monaco-editor .view-lines { overflow: visible; }
 
 /* ---- call: status, mic meter, ring ---- */
 .call-users li.connecting { opacity: .55; outline: 2px dashed var(--yellow); outline-offset: 1px; }
@@ -342,9 +342,9 @@ kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--raised); bord
 [data-high-contrast] :is(button, input, select, textarea, a):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 [data-text-spacing] :is(.topbar, .question, .toolbar, .chat, .panel) { letter-spacing: .06em; word-spacing: .14em; line-height: 1.75; }
 [data-reduce-motion] *, [data-reduce-motion] *::before, [data-reduce-motion] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-/* the quick fix menu measures its width too small and cuts the text */
-.action-widget { min-width: 300px; }
-.action-widget :is(.actionList, .monaco-list, .monaco-list-rows) { width: 100% !important; }
+/* ":root" makes these win over the editor styles, which load later. The quick fix menu measures its width too small and cuts the text */
+:root .action-widget { min-width: 300px; }
+:root .action-widget :is(.actionList, .monaco-list, .monaco-list-rows) { width: 100% !important; }
 
 /* ---------- meeting time ---------- */
 .schedule { max-width: 480px; }
