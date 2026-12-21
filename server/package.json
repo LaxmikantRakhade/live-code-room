@@ -6,7 +6,7 @@
     "dev": "node --watch index.js",
     "test": "node --test --test-concurrency=1 --test-timeout=60000 test/*.test.js"
   },
-  "description": "Real-time server for Live Code Room: rooms, CRDT sync, code runner and WebRTC signalling",
+  "description": "Real-time server for CodeMeet: rooms, CRDT sync, code runner and WebRTC signalling",
   "type": "module",
   "dependencies": {
     "compression": "^1.8.2",

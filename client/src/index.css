@@ -1,4 +1,4 @@
-/* Live Code Room. All colours are variables, so light, dark and high contrast change the whole app. */
+/* CodeMeet. All colours are variables, so light, dark and high contrast change the whole app. */
 :root {
   --bg: #0d1017;         /* page */
   --panel: #161a24;      /* header, chat, dialogs */

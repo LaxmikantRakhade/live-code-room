@@ -1,4 +1,4 @@
-# Live Code Room
+# CodeMeet
 
 Create a room, share the link, and write and run code together.
 
