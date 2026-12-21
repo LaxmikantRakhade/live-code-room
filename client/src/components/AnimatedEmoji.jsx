@@ -1,7 +1,8 @@
 // Plays the animated version of an emoji. The plain character shows until it has loaded, and stays
-// when there is no animation or the system asks for reduced motion.
+// when there is no animation or motion is reduced.
 import { useEffect, useRef, useState } from "react";
 import { animationName } from "../emoji";
+import { useSettings } from "../settings";
 
 const cache = new Map(); // name -> promise of the animation data
 const LOOPS = 3;
@@ -19,10 +20,11 @@ export default function AnimatedEmoji({ emoji, size }) {
   const boxRef = useRef(null);
   const playerRef = useRef(null);
   const [ready, setReady] = useState(false);
-  const name = animationName(emoji);
+  const { reduceMotion } = useSettings();
+  const name = reduceMotion ? null : animationName(emoji);
 
   useEffect(() => {
-    if (!name || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!name) return;
     let cancelled = false;
     Promise.all([import("lottie-web/build/player/lottie_light"), load(name)])
       .then(([{ default: lottie }, data]) => {

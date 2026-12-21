@@ -1,5 +1,6 @@
 // Room chat: emoji, replies, reactions, editing, deleting and read receipts.
 import { useEffect, useRef, useState } from "react";
+import { useSettings } from "../settings";
 import { socket } from "../socket";
 import ChatMessage from "./ChatMessage.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
@@ -8,6 +9,7 @@ const MAX_CHARS = 1000;
 const EDIT_MINUTES = 15; // enforced by the server
 
 export default function Chat({ messages, me, users }) {
+  const { spellCheck } = useSettings();
   const [text, setText] = useState("");
   const [typing, setTyping] = useState("");
   const [replyTo, setReplyTo] = useState(null);
@@ -225,6 +227,9 @@ export default function Chat({ messages, me, users }) {
             value={text}
             onChange={onChange}
             onKeyDown={onKeyDown}
+            spellCheck={spellCheck}
+            autoCorrect={spellCheck ? "on" : "off"}
+            autoCapitalize="sentences"
             maxLength={MAX_CHARS}
             placeholder="Message"
             title="Shift + Enter for a new line. *bold*, _italic_, ~strike~, `code`"

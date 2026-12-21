@@ -6,6 +6,10 @@ One Node process serves the React build, handles Socket.IO events and runs code.
 
 Each browser holds a Yjs document bound to Monaco. Edits are sent as small updates, applied to the server's copy and relayed to the room. Yjs is a CRDT, so concurrent edits converge to the same text without locking. Someone who joins late receives the full document once. Cursors use Yjs awareness.
 
+## Editor help and personal settings
+
+Personal settings live in `localStorage` and never reach the server. Suggestions come from word lists per language and from the code itself. Auto-correction only fixes two swapped letters in a known word, outside strings and comments, and only if the word is not used elsewhere. There is no language server: error underlines are read from the output of the last run, and the quick fix proposes the compiler's suggestion or the closest known word.
+
 ## Roles
 
 | | Host | Editor | Viewer |

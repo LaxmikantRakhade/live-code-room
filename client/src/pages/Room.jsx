@@ -4,6 +4,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { MonacoBinding } from "y-monaco";
 import { createCollab } from "../collab";
+import { attachEditorHelp, clearProblems, showProblems } from "../editorHelp";
+import { editorOptions, indentSize, useSettings } from "../settings";
 import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tabId } from "../socket";
 import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
 import Chat from "../components/Chat.jsx";
@@ -12,6 +14,7 @@ import Output from "../components/Output.jsx";
 import PeopleList from "../components/PeopleList.jsx";
 import Question from "../components/Question.jsx";
 import ScreenGuard from "../components/ScreenGuard.jsx";
+import SettingsPanel from "../components/SettingsPanel.jsx";
 import Timer from "../components/Timer.jsx";
 import VoiceCall from "../components/VoiceCall.jsx";
 
@@ -59,6 +62,8 @@ export default function Room() {
   const [users, setUsers] = useState([]);
   const [settings, setSettings] = useState(null);
   const [limits, setLimits] = useState(null);
+  const preferences = useSettings();
+  const [showPreferences, setShowPreferences] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
   const [language, setLanguage] = useState("javascript");
@@ -237,6 +242,30 @@ export default function Room() {
     };
   }, [collab]);
 
+  useEffect(() => (editor ? attachEditorHelp(editor) : undefined), [editor]);
+  useEffect(() => {
+    const size = indentSize(preferences, language);
+    editor?.getModel()?.updateOptions({ tabSize: size, indentSize: size, insertSpaces: true });
+  }, [editor, preferences, language]);
+
+  // Underline errors reported by the last run.
+  useEffect(() => {
+    const model = editor?.getModel();
+    if (!model) return;
+    if (output && !output.pending && output.language) showProblems(model, output.language, output.lines);
+    else clearProblems(model);
+  }, [editor, output]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "," || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      setShowPreferences(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Show the offline banner only if the connection is down for more than two seconds.
   useEffect(() => {
     const t = setTimeout(() => setOfflineLong(!connected), connected ? 0 : 2000);
@@ -381,6 +410,9 @@ export default function Room() {
         {joined && <VoiceCall users={users} me={myself} />}
         {timer && <Timer timer={timer} canControl={canEdit} startsAt={startsAt} />}
         <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
+        <button className="gear" onClick={() => setShowPreferences(true)} aria-label="Settings" title="Settings (Ctrl/Cmd + ,)">
+          ⚙
+        </button>
         {isHost && (
           <button className="settings-btn" onClick={() => setShowSettings(true)}>
             Room settings
@@ -390,6 +422,7 @@ export default function Room() {
           Leave
         </button>
       </header>
+      {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
       {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} timer={timer} startsAt={startsAt} onClose={() => setShowSettings(false)} />}
 
       <section className="workspace">
@@ -416,11 +449,11 @@ export default function Room() {
           </div>
           <div className="editor">
             <Editor
-              theme="vs-dark"
+              theme={preferences.theme}
               language={language}
               onMount={onEditorMount}
               loading={<p className="muted">Loading editor...</p>}
-              options={{ fontSize: 14, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: 2, readOnly: !canEdit }}
+              options={editorOptions(preferences, { readOnly: !canEdit })}
             />
           </div>
           <Output output={output} onClear={() => setOutput(null)} stdin={stdin} setStdin={setStdin} canRun={canEdit} />
