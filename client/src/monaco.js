@@ -46,5 +46,19 @@ import "monaco-editor/esm/vs/languages/definitions/javascript/register.js";
 // Background work (word suggestions, diffing) runs in a web worker so the UI stays responsive.
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
+// Same backgrounds as the rest of the page.
+monaco.editor.defineTheme("room-dark", {
+  base: "vs-dark",
+  inherit: true,
+  rules: [],
+  colors: { "editor.background": "#12151d", "editorGutter.background": "#12151d", "editor.lineHighlightBorder": "#1f2430", "editorLineNumber.foreground": "#737b8f" },
+});
+monaco.editor.defineTheme("room-light", {
+  base: "vs",
+  inherit: true,
+  rules: [],
+  colors: { "editor.background": "#ffffff", "editor.lineHighlightBorder": "#e6eaf2", "editorLineNumber.foreground": "#667085" },
+});
+
 loader.config({ monaco }); // Make @monaco-editor/react use this bundled instance.
 export default monaco;

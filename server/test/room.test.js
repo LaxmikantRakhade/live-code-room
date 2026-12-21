@@ -175,7 +175,7 @@ describe("host controls", () => {
   test("settings are clamped to the global limits", async () => {
     const host = await createRoomAsHost(url);
     const res = await emit(host.s, "settings", { maxViewers: 999, maxEditors: -3, allowScreenshots: "no" });
-    assert.deepEqual(res.settings, { maxEditors: 1, maxViewers: 50, allowScreenshots: true });
+    assert.deepEqual(res.settings, { maxEditors: 1, maxViewers: 50, allowScreenshots: true, locked: false });
   });
 
   test("only the host can set the interview question", async () => {
@@ -277,6 +277,21 @@ describe("chat and timer", () => {
   });
 });
 
+describe("locked room", () => {
+  test("nobody new can join, but members can come back", async () => {
+    const host = await createRoomAsHost(url);
+    const guest = await joinAs(url, host.roomId, "Guest");
+    assert.match((await emit(guest.s, "settings", { locked: true })).error, /host/);
+    assert.equal((await emit(host.s, "settings", { locked: true })).settings.locked, true);
+    assert.equal((await joinAs(url, host.roomId, "Stranger")).code, "ROOM_LOCKED");
+    guest.s.close();
+    assert.equal((await joinAs(url, host.roomId, "Guest", { clientKey: guest.clientKey })).error, undefined);
+    host.s.close();
+    await sleep(100);
+    assert.equal((await joinAs(url, host.roomId, "Host", { hostToken: host.hostToken })).me.role, "host");
+  });
+});
+
 describe("planned meetings", () => {
   test("the timer starts by itself at the planned time", async () => {
     const host = await createRoomAsHost(url);
@@ -356,7 +371,7 @@ describe("planned meetings", () => {
     const restore = { settings: { allowScreenshots: false, maxViewers: 20 }, startsAt: Date.now() - 600_000, minutes: 30, question: "Prepared", language: "python" };
     const s = await connect(url);
     const res = await emit(s, "join-room", { roomId: "restored0002", name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore });
-    assert.deepEqual(res.settings, { maxEditors: 5, maxViewers: 20, allowScreenshots: false });
+    assert.deepEqual(res.settings, { maxEditors: 5, maxViewers: 20, allowScreenshots: false, locked: false });
     assert.deepEqual([res.question, res.language], ["Prepared", "python"]);
     assert.equal(res.timer.running, true);
     assert.ok(Math.abs(res.timer.remaining - 1200) <= 1);

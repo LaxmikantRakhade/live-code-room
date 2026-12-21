@@ -4,19 +4,22 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { MonacoBinding } from "y-monaco";
 import { createCollab } from "../collab";
-import { attachEditorHelp, clearProblems, showProblems } from "../editorHelp";
+import { applyFix, attachEditorHelp, clearProblems, goToProblem, listProblems, onProblemsChange, showProblems } from "../editorHelp";
 import { inviteLink, planFromLink, readDraft, removeOldDrafts, saveDraft } from "../meeting";
-import { editorOptions, indentSize, useSettings } from "../settings";
+import { editorOptions, editorTheme, indentSize, useSettings } from "../settings";
 import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tabId } from "../socket";
 import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
 import Chat from "../components/Chat.jsx";
+import Icon from "../components/Icon.jsx";
 import HostPanel from "../components/HostPanel.jsx";
 import MeetingSchedule from "../components/MeetingSchedule.jsx";
 import Output from "../components/Output.jsx";
 import PeopleList from "../components/PeopleList.jsx";
+import Problems from "../components/Problems.jsx";
 import Question from "../components/Question.jsx";
 import ScreenGuard from "../components/ScreenGuard.jsx";
 import SettingsPanel from "../components/SettingsPanel.jsx";
+import ThemeButton from "../components/ThemeButton.jsx";
 import Timer from "../components/Timer.jsx";
 import { PlannedBar, WaitingRoom } from "../components/Waiting.jsx";
 import VoiceCall from "../components/VoiceCall.jsx";
@@ -77,6 +80,9 @@ export default function Room() {
   const [timer, setTimer] = useState(null);
   const [plan, setPlan] = useState(null); // planned start: { at, local } where local is on this device's clock
   const [output, setOutput] = useState(null);
+  const [problems, setProblems] = useState([]);
+  const [showChat, setShowChat] = useState(true);
+  const [unread, setUnread] = useState(0);
   const [running, setRunning] = useState(false);
   const [stdin, setStdin] = useState("");
   const [copied, setCopied] = useState(false);
@@ -285,7 +291,12 @@ export default function Room() {
   useEffect(() => (editor ? attachEditorHelp(editor) : undefined), [editor]);
   useEffect(() => {
     const size = indentSize(preferences, language);
-    editor?.getModel()?.updateOptions({ tabSize: size, indentSize: size, insertSpaces: true });
+    editor?.getModel()?.updateOptions({
+      tabSize: size,
+      indentSize: size,
+      insertSpaces: true,
+      bracketColorizationOptions: { enabled: preferences.bracketColors, independentColorPoolPerBracketType: false }, // belongs to the document, not the editor
+    });
   }, [editor, preferences, language]);
 
   // Underline errors reported by the last run.
@@ -295,6 +306,12 @@ export default function Room() {
     if (output && !output.pending && output.language) showProblems(model, output.language, output.lines);
     else clearProblems(model);
   }, [editor, output]);
+  useEffect(() => {
+    const model = editor?.getModel();
+    if (!model) return;
+    const listener = onProblemsChange(() => setProblems(listProblems(model)));
+    return () => listener.dispose();
+  }, [editor]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -367,6 +384,23 @@ export default function Room() {
     } catch {
       window.prompt("Copy this link:", link);
     }
+  }
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(currentCode());
+      setNotice("Code copied");
+    } catch {
+      setNotice("Your browser did not allow copying. Select the code and copy it instead.");
+    }
+  }
+
+  function downloadCode() {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([currentCode()], { type: "text/plain" }));
+    link.download = `${language === "java" ? "Main" : "main"}.${{ javascript: "js", python: "py", c: "c", cpp: "cpp", java: "java" }[language]}`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   function saveName(e) {
@@ -455,28 +489,39 @@ export default function Room() {
       )}
       <header className="topbar">
         <a className="brand" href="/">
-          Live Code Room
+          <img src="/favicon.svg" alt="" width="22" height="22" />
+          <span>Live Code Room</span>
         </a>
         <div className="roominfo">
-          <span>
-            Room <code>{roomId}</code>
-          </span>
-          <button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
+          <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
+          <code title="Room id">{roomId}</code>
+          <button onClick={copyLink} title="Copy the invite link">
+            <Icon name={copied ? "check" : "link"} size={16} />
+            {copied ? "Copied" : "Copy link"}
+          </button>
         </div>
         <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
         {timer && <Timer timer={timer} canControl={canEdit} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
-        <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
-        <button className="gear" onClick={() => setShowPreferences(true)} aria-label="Settings" title="Settings (Ctrl/Cmd + ,)">
-          ⚙
-        </button>
+        <div className="icon-group">
+          <button className="icon-btn" onClick={() => setShowChat(!showChat)} aria-pressed={showChat} aria-label={showChat ? "Hide chat" : `Show chat${unread ? `, ${unread} new` : ""}`} title={showChat ? "Hide chat" : "Show chat"}>
+            <Icon name="chat" />
+            {!showChat && unread > 0 && <span className="count">{unread > 9 ? "9+" : unread}</span>}
+          </button>
+          <ThemeButton />
+          <button className="icon-btn" onClick={() => setShowPreferences(true)} aria-label="Settings" title="Settings (Ctrl/Cmd + ,)">
+            <Icon name="gear" />
+          </button>
+        </div>
         {isHost && (
           <button className="settings-btn" onClick={() => setShowSettings(true)}>
+            <Icon name="sliders" size={16} />
             Room settings
           </button>
         )}
-        <button className="leave" onClick={() => navigate("/")}>
-          Leave
+        <button className="leave" onClick={() => navigate("/")} title="Leave the room">
+          <Icon name="exit" size={16} />
+          <span>Leave</span>
         </button>
       </header>
       {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
@@ -485,7 +530,7 @@ export default function Room() {
 
       {plan && isHost && <PlannedBar plan={plan} onChange={() => setShowSchedule(true)} />}
 
-      <section className="workspace">
+      <main className={showChat ? "workspace" : "workspace no-chat"}>
         {waiting && <WaitingRoom plan={plan} minutes={timer.duration / 60} />}
         <div className="editor-col" inert={waiting}>
           <Question question={question} isHost={isHost} />
@@ -502,25 +547,34 @@ export default function Room() {
             ) : (
               <span className="hint viewonly">You are a viewer: you can follow the code and chat. The host can give you edit access.</span>
             )}
+            <button className="icon-btn" onClick={copyCode} aria-label="Copy code" title="Copy code">
+              <Icon name="copy" />
+            </button>
+            <button className="icon-btn" onClick={downloadCode} aria-label="Download code" title="Download code">
+              <Icon name="download" />
+            </button>
             {canEdit && (
               <button className="run" onClick={run} disabled={running || !joined || !connected}>
+                <Icon name="play" size={15} />
                 {running ? "Running..." : "Run"}
               </button>
             )}
           </div>
           <div className="editor">
             <Editor
-              theme={preferences.theme}
+              theme={editorTheme(preferences)}
               language={language}
               onMount={onEditorMount}
               loading={<p className="muted">Loading editor...</p>}
               options={editorOptions(preferences, { readOnly: !canEdit })}
             />
           </div>
-          <Output output={output} onClear={() => setOutput(null)} stdin={stdin} setStdin={setStdin} canRun={canEdit} />
+          <Output output={output} onClear={() => setOutput(null)} stdin={stdin} setStdin={setStdin} canRun={canEdit}>
+            {preferences.showErrors && <Problems problems={problems} canEdit={canEdit} onGoTo={(p) => goToProblem(editor, p)} onFix={(p) => applyFix(editor, p)} />}
+          </Output>
         </div>
-        <Chat messages={messages} me={myself} users={users} />
-      </section>
+        <Chat messages={messages} me={myself} users={users} hidden={!showChat} onUnread={setUnread} />
+      </main>
     </div>
   );
 }

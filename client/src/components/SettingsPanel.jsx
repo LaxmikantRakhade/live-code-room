@@ -1,6 +1,7 @@
 // Personal settings: editor, typing help, accessibility and keyboard shortcuts.
 import { useEffect, useRef } from "react";
 import { resetSettings, updateSettings, useSettings } from "../settings";
+import Icon from "./Icon.jsx";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const CTRL = isMac ? "Cmd" : "Ctrl";
@@ -10,7 +11,7 @@ const SHORTCUTS = [
   [`${CTRL} + ,`, "Open these settings"],
   [isMac ? "Cmd + ." : "Ctrl + .", "Fix the error under the cursor"],
   ["F8", "Go to the next error"],
-  ["Ctrl + Space", "Show suggestions"],
+  [isMac ? "Cmd + I" : "Ctrl + Space", "Show suggestions"],
   [`${CTRL} + /`, "Comment or uncomment lines"],
   [`${CTRL} + F`, "Find"],
   [`${isMac ? "Option" : "Alt"} + Up / Down`, "Move lines"],
@@ -72,29 +73,31 @@ export default function SettingsPanel({ onClose }) {
         <header className="panel-head">
           <h2 id="my-settings-title">Settings</h2>
           <button onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
         <p className="muted">These apply only to you and are remembered in this browser.</p>
 
+        <h3>Appearance</h3>
+        <Choice name="theme" label="Theme" hint="The whole app, including the editor" options={[["system", "Match my device"], ["light", "Light"], ["dark", "Dark"]]} />
+        <Toggle name="highContrast" label="High contrast" hint="Stronger colours and borders, in light and dark" />
+
         <h3>Accessibility</h3>
         <Choice name="uiScale" label="Text size" hint="Header, chat, output and settings" options={[[0.9, "Small"], [1, "Normal"], [1.15, "Large"], [1.3, "Extra large"]]} />
-        <Toggle name="highContrast" label="High contrast" hint="Stronger colours and borders" />
         <Toggle name="textSpacing" label="Easier reading" hint="More space between letters, words and lines" />
         <Toggle name="reduceMotion" label="Reduce motion" hint="Emoji, stickers and effects stay still" />
         <Toggle name="screenReader" label="Screen reader mode" hint="Optimises the editor for NVDA, JAWS and VoiceOver" />
         <Toggle name="tabMovesFocus" label="Tab key leaves the editor" hint="For keyboard navigation, instead of inserting an indent" />
 
         <h3>Typing help</h3>
-        <Toggle name="autoCorrect" label="Auto-correct keywords" hint="retrun becomes return, pritn becomes print. Undo brings back what you typed" />
-        <Toggle name="suggestions" label="Suggestions while typing" hint="Keywords, functions, snippets and words from the code" />
+        <Toggle name="autoCorrect" label="Auto-correct keywords" hint="retrun and retun become return. Undo brings back what you typed" />
+        <Toggle name="suggestions" label="Suggestions while typing" hint="Keywords, functions, snippets and names from your code" />
         <Toggle name="acceptOnEnter" label="Enter accepts a suggestion" hint="When off, only Tab does" />
         <Toggle name="autoClose" label="Close brackets and quotes" />
-        <Toggle name="showErrors" label="Underline errors after a run" hint="Click the light bulb to fix misspelled names" />
+        <Toggle name="showErrors" label="Underline errors after a run" hint="Also lists them under the editor, with a button to fix misspelled names" />
         <Toggle name="spellCheck" label="Check spelling in chat" hint="Uses your browser's dictionary" />
 
         <h3>Editor</h3>
-        <Choice name="theme" label="Theme" options={[["vs-dark", "Dark"], ["vs", "Light"], ["hc-black", "High contrast dark"], ["hc-light", "High contrast light"]]} />
         <Choice name="fontSize" label="Font size" options={[12, 13, 14, 16, 18, 20, 24, 28].map((n) => [n, `${n} px`])} />
         <Choice name="tabSize" label="Indent size" options={[[0, "Automatic"], [2, "2 spaces"], [4, "4 spaces"], [8, "8 spaces"]]} />
         <Choice name="lineNumbers" label="Line numbers" options={[["on", "On"], ["relative", "Relative"], ["off", "Off"]]} />

@@ -1,8 +1,29 @@
 // Pure helpers: spotting typing mistakes and reading error positions from program output.
-import { knownWords } from "./languageWords.js";
+import { correctableWords, knownWords } from "./languageWords.js";
 
 // Real words that are also a swapped keyword ("form" / "from").
-const LEAVE_ALONE = new Set(["form", "sing", "dose", "sued", "marge"]);
+const LEAVE_ALONE = new Set(["form", "sing", "dose", "sued", "marge", "pint", "sting", "rage", "sort", "wile", "foat", "stings", "stat", "trow", "tread", "cont"]);
+
+/** Same, for a letter that is missing inside the word ("funtion") or typed twice ("whille"). */
+function missingOrDoubledLetter(word, language) {
+  const matches = new Set();
+  for (const candidate of correctableWords(language)) {
+    if (candidate.length < 5 || candidate[0] !== word[0] || candidate.at(-1) !== word.at(-1)) continue;
+    const [short, long] = word.length < candidate.length ? [word, candidate] : [candidate, word];
+    if (long.length !== short.length + 1) continue;
+    for (let i = 1; i < long.length - 1; i++) {
+      const doubled = long[i] === long[i - 1] || long[i] === long[i + 1];
+      if ((long === candidate || doubled) && long.slice(0, i) + long.slice(i + 1) === short) matches.add(candidate);
+    }
+  }
+  return matches.size === 1 ? [...matches][0] : null; // "cont" could be const or count: leave it
+}
+
+/** The word that was meant, when `word` is a likely typing mistake in a keyword or built-in name; else null. */
+export function correctWord(word, language) {
+  if (word.length < 3 || knownWords(language).has(word) || LEAVE_ALONE.has(word)) return null;
+  return swappedLetters(word, language) || missingOrDoubledLetter(word, language);
+}
 
 /** Correct spelling when two neighbouring letters of a known word were swapped ("retrun"), else null. */
 export function swappedLetters(word, language) {
@@ -13,6 +34,29 @@ export function swappedLetters(word, language) {
     if (known.has(swapped)) return swapped;
   }
   return null;
+}
+
+/** True when the word at the end of `before` + word is being given as a new name, e.g. "const " or "def ". */
+export const isNewName = (before) => /\b(?:let|const|var|function|class|def|for|as|import|int|long|short|float|double|char|bool|boolean|auto|void|unsigned|String|string)[\s*&]+$/.test(before);
+
+/** Names defined or used in the code (not in strings or comments), most useful first. `after` a dot: member names only. */
+export function namesInCode(code, language, { members = false, typing = "" } = {}) {
+  const comment = language === "python" ? /#.*/g : /\/\/.*|\/\*[\s\S]*?\*\//g;
+  const text = code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, " ").replace(comment, " ");
+  const known = members ? knownWords(language) : new Set(correctableWords(language));
+  const names = new Map();
+  for (const m of text.matchAll(/(\.\s*)?\b([A-Za-z_$][\w$]*)(\s*\()?/g)) {
+    const [, dot, name, call] = m;
+    if (name.length < 2 || known.has(name) || !!dot !== members) continue;
+    const entry = names.get(name) || { name, count: 0, kind: "variable" };
+    entry.count++;
+    if (call) entry.kind = "function";
+    names.set(name, entry);
+  }
+  for (const m of text.matchAll(/\b(?:class|struct|enum|interface)\s+(\w+)/g)) if (names.has(m[1])) names.get(m[1]).kind = "class";
+  // The word being typed is in the code too; it only counts if it is also used elsewhere.
+  if (names.get(typing)?.count === 1) names.delete(typing);
+  return [...names.values()];
 }
 
 /** Edit distance where swapping two neighbouring letters counts as one change. */

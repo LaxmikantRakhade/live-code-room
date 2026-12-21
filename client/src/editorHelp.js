@@ -2,10 +2,12 @@
 import monaco from "./monaco";
 import { LANGUAGE_WORDS } from "./languageWords";
 import { getSettings } from "./settings";
-import { closestWord, findProblems, swappedLetters, wordInMessage } from "./typingHelp";
+import { closestWord, correctWord, findProblems, isNewName, namesInCode, wordInMessage } from "./typingHelp";
 
 const OWNER = "run";
 const { CompletionItemKind: Kind, CompletionItemInsertTextRule: Rule } = monaco.languages;
+
+const OWN_KIND = { variable: Kind.Variable, function: Kind.Function, class: Kind.Class };
 
 for (const [language, { keywords, builtins, members, snippets }] of Object.entries(LANGUAGE_WORDS)) {
   monaco.languages.registerCompletionItemProvider(language, {
@@ -19,10 +21,12 @@ for (const [language, { keywords, builtins, members, snippets }] of Object.entri
       const dot = before.match(/(\w*)[)\]"'`]*\.$/);
       if (dot) {
         const list = Object.hasOwn(members, dot[1]) ? members[dot[1]] : /^\d+$/.test(dot[1]) ? [] : members["*"];
-        return { suggestions: list.map(item(Kind.Method, "1")) };
+        const own = /^\d+$/.test(dot[1]) ? [] : namesInCode(model.getValue(), language, { members: true, typing: word.word });
+        return { suggestions: [...list.map(item(Kind.Method, "1")), ...own.map(({ name }) => item(Kind.Property, "0")(name))] };
       }
       return {
         suggestions: [
+          ...namesInCode(model.getValue(), language, { typing: word.word }).map(({ name, kind }) => item(OWN_KIND[kind], "0")(name)),
           ...Object.entries(snippets).map(([label, [detail, insertText]]) => ({
             label,
             detail,
@@ -30,7 +34,7 @@ for (const [language, { keywords, builtins, members, snippets }] of Object.entri
             insertTextRules: Rule.InsertAsSnippet,
             kind: Kind.Snippet,
             range,
-            sortText: `0${label}`,
+            sortText: `1${label}`,
           })),
           ...keywords.map(item(Kind.Keyword, "1")),
           ...builtins.map(item(Kind.Function, "2")),
@@ -40,13 +44,40 @@ for (const [language, { keywords, builtins, members, snippets }] of Object.entri
   });
 }
 
-const quickFixes = (language) => ({
+/** The word that should replace the marked one, or null. */
+function fixFor(model, marker) {
+  const wrong = model.getValueInRange(marker);
+  if (!/^\w+$/.test(wrong)) return null;
+  const right = typeof marker.code === "string" && marker.code ? marker.code : closestWord(wrong, model.getLanguageId(), model.getValue());
+  return right === wrong ? null : right;
+}
+
+/** The current errors for the list under the editor. */
+export function listProblems(model) {
+  return monaco.editor.getModelMarkers({ owner: OWNER, resource: model.uri }).map((m) => ({ line: m.startLineNumber, message: m.message, fix: fixFor(model, m), marker: m }));
+}
+
+export const onProblemsChange = (listener) => monaco.editor.onDidChangeMarkers(listener);
+
+export function goToProblem(editor, { marker }) {
+  editor.setPosition({ lineNumber: marker.startLineNumber, column: marker.startColumn });
+  editor.revealLineInCenter(marker.startLineNumber);
+  editor.focus();
+}
+
+export function applyFix(editor, problem) {
+  editor.pushUndoStop();
+  editor.executeEdits("quick-fix", [{ range: monaco.Range.lift(problem.marker), text: problem.fix }]);
+  editor.pushUndoStop();
+  editor.focus();
+}
+
+const quickFixes = () => ({
   provideCodeActions(model, _range, context) {
     const actions = [];
     for (const marker of context.markers) {
-      const wrong = model.getValueInRange(marker);
-      const right = typeof marker.code === "string" && marker.code ? marker.code : closestWord(wrong, language, model.getValue());
-      if (!/^\w+$/.test(wrong) || !right || right === wrong) continue;
+      const right = fixFor(model, marker);
+      if (!right) continue;
       actions.push({
         title: `Change to '${right}'`,
         kind: "quickfix",
@@ -106,9 +137,15 @@ function insideTextOrComment(model, line, column) {
   return /comment|string/.test(token?.type || "");
 }
 
-/** Fixes swapped letters in keywords as soon as the word is finished. Undo restores what was typed. */
+/** Fixes typing mistakes in keywords as soon as the word is finished. Undo restores what was typed. */
 function autoCorrect(editor) {
-  return editor.onDidType((typed) => {
+  const undone = new Set(); // words the person put back with undo: do not change them again
+  const corrected = new Map();
+  const undo = editor.onDidChangeModelContent((e) => {
+    if (!e.isUndoing) return;
+    for (const { text } of e.changes) if (corrected.has(text)) undone.add(text);
+  });
+  const typing = editor.onDidType((typed) => {
     if (!getSettings().autoCorrect || !/^[\s(){}[\];:,.<>=+\-*/!"']/.test(typed)) return;
     const model = editor.getModel();
     const cursor = editor.getPosition();
@@ -117,14 +154,22 @@ function autoCorrect(editor) {
     const line = newLine ? cursor.lineNumber - 1 : cursor.lineNumber;
     if (line < 1) return;
     const end = newLine ? model.getLineMaxColumn(line) : cursor.column - 1;
-    const word = model.getLineContent(line).slice(0, end - 1).match(/[A-Za-z_]\w*$/)?.[0];
-    const right = word && swappedLetters(word, model.getLanguageId());
-    if (!right || insideTextOrComment(model, line, end)) return;
+    const before = model.getLineContent(line).slice(0, end - 1);
+    const word = before.match(/[A-Za-z_]\w*$/)?.[0];
+    const right = word && !undone.has(word) && correctWord(word, model.getLanguageId());
+    if (!right || isNewName(before.slice(0, -word.length)) || insideTextOrComment(model, line, end)) return;
     if (model.getValue().match(new RegExp(`\\b${word}\\b`, "g")).length > 1) return; // used elsewhere: probably a name
     editor.pushUndoStop();
     editor.executeEdits("auto-correct", [{ range: new monaco.Range(line, end - word.length, line, end), text: right }]);
     editor.pushUndoStop();
+    corrected.set(word, right);
   });
+  return {
+    dispose() {
+      undo.dispose();
+      typing.dispose();
+    },
+  };
 }
 
 /**
@@ -132,7 +177,7 @@ function autoCorrect(editor) {
  * Registering again when the editor becomes editable makes it look again.
  */
 function offerQuickFixes(editor) {
-  const register = () => Object.keys(LANGUAGE_WORDS).map((language) => monaco.languages.registerCodeActionProvider(language, quickFixes(language)));
+  const register = () => Object.keys(LANGUAGE_WORDS).map((language) => monaco.languages.registerCodeActionProvider(language, quickFixes()));
   let providers = register();
   const listener = editor.onDidChangeConfiguration((e) => {
     if (!e.hasChanged(monaco.editor.EditorOption.readOnly)) return;

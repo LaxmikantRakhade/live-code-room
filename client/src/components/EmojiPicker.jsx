@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { STICKERS } from "../stickers";
 import AnimatedEmoji from "./AnimatedEmoji.jsx";
 import { EMOJI_GROUPS, recentEmoji, rememberEmoji } from "../emoji";
+import Icon from "./Icon.jsx";
 
 export default function EmojiPicker({ title, onPick, onSticker, onClose }) {
   const [tab, setTab] = useState("emoji");
@@ -35,7 +36,7 @@ export default function EmojiPicker({ title, onPick, onSticker, onClose }) {
       <div className="emoji-search">
         <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tab === "emoji" ? "Search emoji" : "Search stickers"} aria-label={tab === "emoji" ? "Search emoji" : "Search stickers"} />
         <button type="button" onClick={onClose} aria-label="Close emoji picker">
-          ✕
+          <Icon name="close" />
         </button>
       </div>
       <div className="emoji-list">

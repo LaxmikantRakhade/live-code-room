@@ -67,7 +67,7 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
   if (message.deleted) {
     return (
       <li id={`msg-${message.id}`} className={className}>
-        <span className="who" style={{ color: message.color }}>
+        <span className="who" style={{ "--c": message.color }}>
           {message.name}
         </span>
         <p className="deleted">This message was deleted</p>
@@ -78,7 +78,7 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
   return (
     <li id={`msg-${message.id}`} className={className}>
       <div className="msg-head">
-        <span className="who" style={{ color: message.color }}>
+        <span className="who" style={{ "--c": message.color }}>
           {message.name}
           {roleLabel && <span className={`badge ${message.role}`}>{roleLabel}</span>}
         </span>

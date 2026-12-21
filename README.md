@@ -13,7 +13,9 @@ A real-time coding interview room. Create a room, share the link, and write and 
 - Host controls: roles, limits, removing people, discouraging screenshots
 - Planned meetings: choose 30 minutes to 2 hours and a start time when creating the room. Early guests see a countdown, and the question and code stay hidden from them until the start
 - Chat with animated emoji, stickers, reactions, replies, editing, deleting, read receipts and text formatting
-- Editor help: suggestions, snippets, auto-correction, error underlines and quick fixes
+- Editor help: suggestions, snippets, names from your code, auto-correction, and a list of errors with one-click fixes
+- Light and dark mode for the whole app, following the device by default
+- Host can lock the room so nobody new joins; copy or download the code
 - Accessibility: text size, high contrast, easier reading, reduced motion, screen reader mode and keyboard navigation
 - Interview question and a shared timer
 - Reconnects automatically and survives page refreshes

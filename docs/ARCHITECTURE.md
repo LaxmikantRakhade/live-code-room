@@ -8,7 +8,7 @@ Each browser holds a Yjs document bound to Monaco. Edits are sent as small updat
 
 ## Editor help and personal settings
 
-Personal settings live in `localStorage` and never reach the server. Suggestions come from word lists per language and from the code itself. Auto-correction only fixes two swapped letters in a known word, outside strings and comments, and only if the word is not used elsewhere. There is no language server: error underlines are read from the output of the last run, and the quick fix proposes the compiler's suggestion or the closest known word.
+Personal settings live in `localStorage` and never reach the server. Suggestions come from word lists per language and from the code itself. Auto-correction fixes swapped, missing or doubled letters in keywords and built-in names. It skips strings, comments, new names, words used elsewhere and words the person restored with undo. There is no language server: error underlines are read from the output of the last run, and the quick fix proposes the compiler's suggestion or the closest known word.
 
 ## Roles
 

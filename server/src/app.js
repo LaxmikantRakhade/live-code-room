@@ -67,6 +67,7 @@ export function createApp() {
     );
     app.use(express.static(DIST_DIR, { index: false, maxAge: "1h" }));
     app.get(/^\/(?:room\/[a-z0-9]{6,32}\/?)?$/, (req, res) => {
+      if (req.path !== "/") res.set("X-Robots-Tag", "noindex"); // rooms are private
       res.set("Cache-Control", "no-cache").sendFile(path.join(DIST_DIR, "index.html"));
     });
   }

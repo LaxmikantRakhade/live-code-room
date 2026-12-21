@@ -1,7 +1,7 @@
 // Program output (shared with the room) and the program input box.
 const LANGUAGE_LABEL = { javascript: "JavaScript", python: "Python", c: "C", cpp: "C++", java: "Java" };
 
-export default function Output({ output, onClear, stdin, setStdin, canRun }) {
+export default function Output({ output, onClear, stdin, setStdin, canRun, children }) {
   const finished = output && !output.pending;
   const succeeded = finished && output.exitCode === 0 && !output.lines.some((l) => l.type === "error");
 
@@ -17,7 +17,8 @@ export default function Output({ output, onClear, stdin, setStdin, canRun }) {
           {succeeded && <span className="ok-badge">Success</span>}
           {finished && <button onClick={onClear}>Clear</button>}
         </div>
-        <pre aria-live="polite">
+        {children}
+        <pre aria-live="polite" tabIndex={0} aria-label="Program output">
           {!output && <span className="muted">{canRun ? "Press Run to see the output here." : "Output from the host and editors appears here."}</span>}
           {output?.pending && <span className="muted">Compiling and running...</span>}
           {finished && output.lines.length === 0 && <span className="muted">(no output)</span>}

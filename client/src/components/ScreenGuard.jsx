@@ -8,7 +8,7 @@ const CAPTURE_KEYS = new Set(["3", "4", "5", "#", "$", "%", "s"]); // macOS Cmd+
 const escapeXml = (s) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function watermark(name) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="190"><text x="20" y="120" transform="rotate(-24 160 95)" fill="#fff" fill-opacity=".09" font-family="sans-serif" font-size="20">${escapeXml(name)}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="190"><text x="20" y="120" transform="rotate(-24 160 95)" fill="#888" fill-opacity=".22" font-family="sans-serif" font-size="20">${escapeXml(name)}</text></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 

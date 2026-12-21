@@ -227,6 +227,11 @@ export function attachSocketHandlers(io) {
 
       if (target.banned.has(clientKey)) return reply({ error: "The host has removed you from this room.", code: "BANNED" });
 
+      const ownsRoom = !!hostToken && target.isHostToken(hostToken);
+      if (target.settings.locked && !ownsRoom && !target.members.has(clientKey)) {
+        return reply({ error: "The host has locked this room, so nobody new can join.", code: "ROOM_LOCKED" });
+      }
+
       // A page refresh: the old socket of this tab may still be in the room. Replace it silently.
       let isRejoin = false;
       if (tabId && target.pendingLeaves.has(tabId)) {
@@ -246,7 +251,7 @@ export function attachSocketHandlers(io) {
       }
       leaveCurrentRoom({ announce: true });
 
-      const joinAsHost = !!hostToken && target.isHostToken(hostToken) && !target.hostOnline();
+      const joinAsHost = ownsRoom && !target.hostOnline();
       const role = target.roleFor(clientKey, joinAsHost);
       if (!role) return reply({ error: "This room is full.", code: "ROOM_FULL" });
       const user = target.addUser(socket.id, { name: sanitize.name(data.name), clientKey, tabId, role });

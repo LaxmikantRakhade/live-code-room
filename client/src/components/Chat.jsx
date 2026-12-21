@@ -4,11 +4,12 @@ import { useSettings } from "../settings";
 import { socket } from "../socket";
 import ChatMessage from "./ChatMessage.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
+import Icon from "./Icon.jsx";
 
 const MAX_CHARS = 1000;
 const EDIT_MINUTES = 15; // enforced by the server
 
-export default function Chat({ messages, me, users }) {
+export default function Chat({ messages, me, users, hidden, onUnread }) {
   const { spellCheck } = useSettings();
   const [text, setText] = useState("");
   const [typing, setTyping] = useState("");
@@ -31,13 +32,15 @@ export default function Chat({ messages, me, users }) {
   if (reading && readSeq !== latestSeq) setReadSeq(latestSeq);
   const unread = messages.filter((m) => !m.system && m.from !== me?.uid && m.seq > readSeq).length;
 
+  useEffect(() => onUnread(unread), [unread, onUnread]);
+
   const scrollToBottom = () => listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
 
   // Follow new messages, but leave people alone while they read older ones.
   const lastIsMine = !!last && last.from === me?.uid;
   useEffect(() => {
     if (atBottom || lastIsMine) scrollToBottom();
-  }, [last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [last?.id, hidden]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (reading && latestSeq) socket.emit("chat-read", latestSeq);
@@ -166,9 +169,9 @@ export default function Chat({ messages, me, users }) {
   const context = editing || replyTo;
 
   return (
-    <aside className="chat" aria-label="Chat">
-      <h3>Chat</h3>
-      <ul ref={listRef} onScroll={onScroll} aria-live="polite">
+    <aside className="chat" aria-label="Chat" hidden={hidden}>
+      <h2>Chat</h2>
+      <ul ref={listRef} onScroll={onScroll} aria-live="polite" tabIndex={0} aria-label="Messages">
         {messages.length === 0 && <li className="muted">No messages yet</li>}
         {messages.map((m) =>
           m.system ? (
@@ -211,7 +214,7 @@ export default function Chat({ messages, me, users }) {
               <span>{context.text}</span>
             </div>
             <button onClick={reset} aria-label="Cancel">
-              ✕
+              <Icon name="close" />
             </button>
           </div>
         )}

@@ -6,7 +6,7 @@ const KEY = "lcr-settings";
 
 export const DEFAULTS = Object.freeze({
   // editor
-  theme: "vs-dark",
+  theme: "system", // system, light or dark: the whole app, including the editor
   fontSize: 14,
   tabSize: 0, // 0 = the usual size for the language
   wordWrap: false,
@@ -30,9 +30,26 @@ export const DEFAULTS = Object.freeze({
   tabMovesFocus: false,
 });
 
+/** The theme used to be a setting of the editor only. */
+const OLD_THEMES = {
+  vs: { theme: "light" },
+  "hc-black": { theme: "dark", highContrast: true },
+  "hc-light": { theme: "light", highContrast: true },
+};
+
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+/** "light" or "dark" */
+export const resolvedTheme = (s) => (s.theme === "system" ? (systemLight.matches ? "light" : "dark") : s.theme);
+export function editorTheme(s) {
+  const light = resolvedTheme(s) === "light";
+  if (s.highContrast) return light ? "hc-light" : "hc-black";
+  return light ? "room-light" : "room-dark";
+}
+
 function read() {
   try {
     const saved = JSON.parse(storage.get(KEY)) || {};
+    if (saved.theme in OLD_THEMES) Object.assign(saved, OLD_THEMES[saved.theme]);
     // Keep only known settings of the right type, so an old or damaged value cannot break the page.
     return { ...DEFAULTS, ...Object.fromEntries(Object.entries(saved).filter(([k, v]) => k in DEFAULTS && typeof v === typeof DEFAULTS[k])) };
   } catch {
@@ -45,12 +62,18 @@ const listeners = new Set();
 
 function applyToPage() {
   const root = document.documentElement;
+  root.dataset.theme = resolvedTheme(current);
   root.toggleAttribute("data-high-contrast", current.highContrast);
   root.toggleAttribute("data-reduce-motion", current.reduceMotion);
   root.toggleAttribute("data-text-spacing", current.textSpacing);
   root.style.setProperty("--ui-scale", current.uiScale);
 }
 applyToPage();
+systemLight.addEventListener("change", () => {
+  current = { ...current }; // a new object, so components notice
+  applyToPage();
+  listeners.forEach((l) => l());
+});
 
 function replace(next) {
   current = next;
@@ -86,8 +109,8 @@ export function editorOptions(s, { readOnly }) {
     minimap: { enabled: s.minimap },
     lineNumbers: s.lineNumbers,
     cursorStyle: s.cursorStyle,
-    bracketPairColorization: { enabled: s.bracketColors },
     quickSuggestions: { other: s.suggestions, comments: false, strings: false },
+    wordBasedSuggestions: "off", // names from the code come from our own provider
     suggestOnTriggerCharacters: s.suggestions,
     acceptSuggestionOnEnter: s.acceptOnEnter ? "on" : "off",
     autoClosingBrackets: s.autoClose ? "languageDefined" : "never",

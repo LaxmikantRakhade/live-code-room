@@ -80,7 +80,7 @@ export class Room {
     this.language = "javascript";
     this.chat = new ChatLog();
     this.timer = { duration: 60 * 60, remaining: 60 * 60, running: false, endsAt: null, warned: false };
-    this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true };
+    this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true, locked: false };
     /** Planned start of the meeting (epoch ms), or null. The timer starts by itself at that moment. */
     this.startsAt = null;
 
@@ -90,6 +90,8 @@ export class Room {
     this.sessions = new Map();
     /** clientKey -> role the host explicitly assigned, so it survives a page refresh */
     this.savedRoles = new Map();
+    /** clientKeys of everyone who has been in the room: they may return while it is locked */
+    this.members = new Set();
     /** clientKeys removed by the host */
     this.banned = new Set();
     /** tabId -> timeout for the delayed "left the room" message (cancelled when the tab reconnects) */
@@ -153,6 +155,7 @@ export class Room {
     };
     this.users.set(socketId, user);
     this.sessions.set(socketId, { clientKey, tabId });
+    this.members.add(clientKey);
     this.emptySince = null;
     return user;
   }
@@ -183,11 +186,12 @@ export class Room {
   }
 
   /** Applies host settings, clamped to the global limits. */
-  updateSettings({ maxEditors, maxViewers, allowScreenshots } = {}) {
+  updateSettings({ maxEditors, maxViewers, allowScreenshots, locked } = {}) {
     const clamp = (v, min, max, fallback) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : fallback);
     this.settings.maxEditors = clamp(maxEditors, 1, limits.maxEditorsPerRoom, this.settings.maxEditors);
     this.settings.maxViewers = clamp(maxViewers, 0, limits.maxViewersPerRoom, this.settings.maxViewers);
     if (typeof allowScreenshots === "boolean") this.settings.allowScreenshots = allowScreenshots;
+    if (typeof locked === "boolean") this.settings.locked = locked;
   }
 
   /** Plans the start of the meeting; `startsAt: null` cancels it. Returns an error message, or null on success. */

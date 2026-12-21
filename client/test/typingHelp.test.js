@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closestWord, findProblems, swappedLetters, wordInMessage } from "../src/typingHelp.js";
+import { closestWord, correctWord, findProblems, isNewName, namesInCode, swappedLetters, wordInMessage } from "../src/typingHelp.js";
 
 const errors = (text) => text.split("\n").map((t) => ({ type: "error", text: t }));
 
@@ -37,4 +37,26 @@ test("reads Python, JavaScript and Java errors", () => {
   const [java] = findProblems("java", errors("Main.java:3: error: package Sytem does not exist\n    Sytem.out.println(1);\n         ^\n1 error"));
   assert.deepEqual([java.line, java.column, wordInMessage(java.message)], [3, 10, "Sytem"]);
   assert.deepEqual(findProblems("python", errors("just some text")), []);
+});
+
+test("corrects a missing or doubled letter, but not real words or ambiguous ones", () => {
+  assert.equal(correctWord("funtion", "javascript"), "function");
+  assert.equal(correctWord("whille", "python"), "while");
+  assert.equal(correctWord("retun", "java"), "return");
+  assert.equal(correctWord("prnt", "python"), "print");
+  for (const word of ["prints", "counts", "sting", "pint", "cont", "values", "arr", "node", "left", "result"]) assert.equal(correctWord(word, "javascript"), null, word);
+});
+
+test("knows when a word is a new name", () => {
+  assert.equal(isNewName("const "), true);
+  assert.equal(isNewName("def "), true);
+  assert.equal(isNewName("  "), false);
+  assert.equal(isNewName("return "), false);
+});
+
+test("lists names from the code, without strings, comments and the word being typed", () => {
+  const code = 'const total = 1; // hidden\nfunction addAll(items) { return items.price + total; }\nlog("secret"); tot';
+  const names = (options) => Object.fromEntries(namesInCode(code, "javascript", options).map((n) => [n.name, n.kind]));
+  assert.deepEqual(names({ typing: "tot" }), { total: "variable", addAll: "function", items: "variable", log: "function" });
+  assert.deepEqual(names({ members: true }), { price: "variable" });
 });

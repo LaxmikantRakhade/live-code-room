@@ -1,6 +1,7 @@
 // Interview question: written by the host, visible to everyone.
 import { useState } from "react";
 import { socket } from "../socket";
+import Icon from "./Icon.jsx";
 
 export default function Question({ question, isHost }) {
   const [open, setOpen] = useState(true);
@@ -24,7 +25,7 @@ export default function Question({ question, isHost }) {
     <section className="question">
       <div className="q-head">
         <button className="q-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? "▾" : "▸"} Question
+          <Icon name={open ? "chevronDown" : "chevronRight"} size={16} /> Question
         </button>
         {isHost && !editing && <button onClick={startEditing}>{question ? "Edit" : "Add question"}</button>}
       </div>

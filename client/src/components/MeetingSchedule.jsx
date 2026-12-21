@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { suggestedStart, toInputValue } from "../meeting";
 import { request, socket } from "../socket";
 import { LengthField, StartField } from "./MeetingFields.jsx";
+import Icon from "./Icon.jsx";
 
 export default function MeetingSchedule({ plan, timer, onClose }) {
   const [start, setStart] = useState(() => toInputValue(plan?.at || suggestedStart()));
@@ -33,7 +34,7 @@ export default function MeetingSchedule({ plan, timer, onClose }) {
         <header className="panel-head">
           <h2 id="schedule-title">Meeting time</h2>
           <button onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
         <form

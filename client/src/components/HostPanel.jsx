@@ -1,6 +1,7 @@
 // Host-only settings: room limits, editor/viewer roles and removing people.
 import { useEffect, useState } from "react";
 import { request } from "../socket";
+import Icon from "./Icon.jsx";
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -28,7 +29,7 @@ export default function HostPanel({ users, settings, limits, onClose }) {
         <header className="panel-head">
           <h2 id="settings-title">Room settings</h2>
           <button onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="close" />
           </button>
         </header>
         <p className="muted">
@@ -59,6 +60,14 @@ export default function HostPanel({ users, settings, limits, onClose }) {
             <small>{editors} editing now</small>
           </label>
         </div>
+
+        <label className="toggle">
+          <input type="checkbox" checked={settings.locked} onChange={(e) => handle("settings", { locked: e.target.checked })} />
+          <span>
+            <b>Lock the room</b>
+            <small>Nobody new can join, even with the link. People who have already been here can come back.</small>
+          </span>
+        </label>
 
         <label className="toggle">
           <input type="checkbox" checked={settings.allowScreenshots} onChange={(e) => handle("settings", { allowScreenshots: e.target.checked })} />

@@ -113,6 +113,10 @@ export const LANGUAGE_WORDS = {
   },
 };
 
+const correctable = Object.fromEntries(Object.entries(LANGUAGE_WORDS).map(([id, l]) => [id, [...l.keywords, ...l.builtins]]));
+/** Keywords and built-in names, without the many short member names. */
+export const correctableWords = (language) => correctable[language] || [];
+
 const known = Object.fromEntries(
   Object.entries(LANGUAGE_WORDS).map(([id, l]) => [id, new Set([...l.keywords, ...l.builtins, ...Object.values(l.members).flat()])]),
 );

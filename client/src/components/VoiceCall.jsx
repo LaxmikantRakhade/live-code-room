@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createMic } from "../noiseFilter";
 import { socket, storage } from "../socket";
+import Icon from "./Icon.jsx";
 
 const FALLBACK_ICE = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
 let iceServers = FALLBACK_ICE;
@@ -423,10 +424,11 @@ export default function VoiceCall({ users, me }) {
       ) : !inCall ? (
         <>
           <button className="call-btn" onClick={joinCall} disabled={joining}>
+            <Icon name="phone" size={16} />
             {joining ? "Opening microphone..." : members.length ? `Join call (${members.length})` : "Start call"}
           </button>
           <button className="icon-btn" onClick={() => chime(2)} title="Test your speakers" aria-label="Test speakers">
-            🔊
+            <Icon name="speaker" />
           </button>
         </>
       ) : (
@@ -435,6 +437,7 @@ export default function VoiceCall({ users, me }) {
             <i style={{ width: `${muted ? 0 : micLevel}%` }} />
           </span>
           <button onClick={toggleMute} className={muted ? "muted-btn" : ""} aria-pressed={muted}>
+            <Icon name={muted ? "micOff" : "mic"} size={16} />
             {muted ? "Unmute" : "Mute"}
           </button>
           {filterAvailable && (
