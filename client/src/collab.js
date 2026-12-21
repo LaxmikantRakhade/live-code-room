@@ -1,6 +1,7 @@
 // Shared code (Yjs CRDT) and cursor presence (awareness), transported over Socket.IO.
 // Every edit becomes a small update; concurrent edits merge deterministically, so nobody's text is lost.
 import * as Y from "yjs";
+import { MAIN, mainName, nameProblem } from "./project";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 
 const REMOTE = "remote";
@@ -8,7 +9,8 @@ const REMOTE = "remote";
 export function createCollab(socket, initialState) {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, new Uint8Array(initialState), REMOTE);
-  const ytext = doc.getText("code");
+  const names = doc.getMap("files"); // id -> name of every file besides the main one
+  const textOf = (id) => doc.getText(id === MAIN ? "code" : `file:${id}`);
   const awareness = new Awareness(doc);
 
   const onLocalUpdate = (update, origin) => {
@@ -33,13 +35,43 @@ export function createCollab(socket, initialState) {
 
   return {
     doc,
-    ytext,
     awareness,
-    /** Replaces the whole document (used when loading a language template). */
-    replaceAll(text) {
+    textOf,
+    /** All files as { id, name }, the main one first. */
+    listFiles(language) {
+      const others = [...names].filter(([, name]) => typeof name === "string" && !nameProblem(name)).map(([id, name]) => ({ id, name }));
+      return [{ id: MAIN, name: mainName(language) }, ...others.sort((a, b) => a.name.localeCompare(b.name))];
+    },
+    /** All files with their content. */
+    readFiles(language) {
+      return this.listFiles(language).map(({ id, name }) => ({ id, name, code: textOf(id).toString() }));
+    },
+    addFile(name, code) {
+      const id = crypto.randomUUID();
       doc.transact(() => {
-        ytext.delete(0, ytext.length);
-        ytext.insert(0, text);
+        names.set(id, name);
+        textOf(id).insert(0, code);
+      });
+      return id;
+    },
+    renameFile: (id, name) => names.set(id, name),
+    removeFile(id) {
+      doc.transact(() => {
+        names.delete(id);
+        textOf(id).delete(0, textOf(id).length);
+      });
+    },
+    /** Calls `listener` when files are added, renamed or removed. Returns a function that stops it. */
+    onFiles(listener) {
+      names.observe(listener);
+      return () => names.unobserve(listener);
+    },
+    /** Replaces the content of the main file. */
+    replaceMain(text) {
+      const main = textOf(MAIN);
+      doc.transact(() => {
+        main.delete(0, main.length);
+        main.insert(0, text);
       });
     },
     /** Removes cursors of people who left the room. */

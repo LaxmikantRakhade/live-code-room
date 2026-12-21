@@ -1,7 +1,7 @@
 {
   "name": "live-code-room",
   "private": true,
-  "description": "Real-time collaborative coding interview room",
+  "description": "Write and run code together in the browser",
   "scripts": {
     "dev": "concurrently -k -n server,client -c green,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "setup": "npm install && npm install --prefix server && npm install --prefix client",

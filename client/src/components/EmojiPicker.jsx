@@ -1,12 +1,14 @@
+import { forgetSticker, myStickers } from "../customStickers";
 import { useEffect, useRef, useState } from "react";
 import { STICKERS } from "../stickers";
 import AnimatedEmoji from "./AnimatedEmoji.jsx";
 import { EMOJI_GROUPS, recentEmoji, rememberEmoji } from "../emoji";
 import Icon from "./Icon.jsx";
 
-export default function EmojiPicker({ title, onPick, onSticker, onClose }) {
+export default function EmojiPicker({ title, onPick, onSticker, onMySticker, onCreate, onClose }) {
   const [tab, setTab] = useState("emoji");
   const [query, setQuery] = useState("");
+  const [mine, setMine] = useState(myStickers);
   const [recent] = useState(recentEmoji);
   const searchRef = useRef(null);
 
@@ -42,6 +44,33 @@ export default function EmojiPicker({ title, onPick, onSticker, onClose }) {
       <div className="emoji-list">
         {tab === "stickers" && (
           <div className="sticker-grid">
+            {!words && (
+              <button type="button" onClick={onCreate}>
+                <Icon name="plus" size={44} />
+                <span>Create</span>
+              </button>
+            )}
+            {mine
+              .filter((s) => s.caption.toLowerCase().includes(words))
+              .map((s) => (
+                <div key={s.dataUrl} className="my-sticker">
+                  <button type="button" onClick={() => onMySticker(s)}>
+                    <img src={s.dataUrl} alt={s.caption || "My sticker"} width="64" height="64" />
+                  </button>
+                  <button
+                    type="button"
+                    className="forget"
+                    aria-label={`Delete sticker ${s.caption}`.trim()}
+                    title="Delete"
+                    onClick={() => {
+                      forgetSticker(s.dataUrl);
+                      setMine(myStickers());
+                    }}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ))}
             {STICKERS.filter((s) => s.text.toLowerCase().includes(words)).map((s) => (
               <button type="button" key={s.id} onClick={() => onSticker(s)}>
                 <AnimatedEmoji emoji={s.emoji} size={44} />

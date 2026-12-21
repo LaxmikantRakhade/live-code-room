@@ -1,15 +1,18 @@
-// Room chat: emoji, replies, reactions, editing, deleting and read receipts.
+// Room chat: emoji, stickers, polls, replies, reactions, editing, deleting and read receipts.
 import { useEffect, useRef, useState } from "react";
+import { uploadSticker } from "../customStickers";
 import { useSettings } from "../settings";
 import { socket } from "../socket";
 import ChatMessage from "./ChatMessage.jsx";
 import EmojiPicker from "./EmojiPicker.jsx";
 import Icon from "./Icon.jsx";
+import PollForm from "./PollForm.jsx";
+import StickerMaker from "./StickerMaker.jsx";
 
 const MAX_CHARS = 1000;
 const EDIT_MINUTES = 15; // enforced by the server
 
-export default function Chat({ messages, me, users, hidden, onUnread }) {
+export default function Chat({ roomId, uploadKey, messages, me, users, hidden, onUnread, onError }) {
   const { spellCheck } = useSettings();
   const [text, setText] = useState("");
   const [typing, setTyping] = useState("");
@@ -17,6 +20,7 @@ export default function Chat({ messages, me, users, hidden, onUnread }) {
   const [editing, setEditing] = useState(null);
   const [reactingId, setReactingId] = useState(null); // message whose quick reactions are open
   const [picker, setPicker] = useState(null); // null, "text", or the id of the message to react to
+  const [maker, setMaker] = useState(null); // null, "poll" or "sticker"
   const [atBottom, setAtBottom] = useState(true);
   const [onScreen, setOnScreen] = useState(false);
   const [pageVisible, setPageVisible] = useState(!document.hidden);
@@ -120,9 +124,26 @@ export default function Chat({ messages, me, users, hidden, onUnread }) {
   }
 
   function sendSticker(sticker) {
-    socket.emit("chat", { text: sticker.text, sticker: sticker.id, replyTo: replyTo?.id });
+    sendSpecial({ text: sticker.text, sticker: sticker.id });
+  }
+
+  /** Resolves with an error message, or undefined when it was sent. */
+  async function sendMySticker({ dataUrl, caption }) {
+    const res = await uploadSticker(roomId, uploadKey, dataUrl);
+    if (res.error || !res.id) return res.error || "The sticker could not be sent.";
+    sendSpecial({ text: caption, image: res.id });
+  }
+
+  function sendSpecial(message) {
+    socket.emit("chat", { ...message, replyTo: replyTo?.id });
     setReplyTo(null);
     setPicker(null);
+    setMaker(null);
+  }
+
+  function open(what) {
+    setPicker(null);
+    setMaker(maker === what ? null : what);
   }
 
   function insertEmoji(emoji) {
@@ -183,6 +204,7 @@ export default function Chat({ messages, me, users, hidden, onUnread }) {
               key={m.id}
               message={m}
               me={me}
+              roomId={roomId}
               others={others}
               reacting={reactingId === m.id}
               onToggleReacting={() => setReactingId(reactingId === m.id ? null : m.id)}
@@ -205,13 +227,21 @@ export default function Chat({ messages, me, users, hidden, onUnread }) {
         )}
         <p className="typing">{typing && `${typing} is typing...`}</p>
         {picker && (
-          <EmojiPicker title={picker === "text" ? "Add emoji" : "Choose a reaction"} onPick={(emoji) => (picker === "text" ? insertEmoji(emoji) : react(picker, emoji))} onSticker={picker === "text" && !editing ? sendSticker : undefined} onClose={() => setPicker(null)} />
+          <EmojiPicker title={picker === "text" ? "Add emoji" : "Choose a reaction"} onPick={(emoji) => (picker === "text" ? insertEmoji(emoji) : react(picker, emoji))} onSticker={picker === "text" && !editing ? sendSticker : undefined}
+            onMySticker={async (sticker) => {
+              const problem = await sendMySticker(sticker);
+              if (problem) onError(problem);
+            }}
+            onCreate={() => open("sticker")}
+            onClose={() => setPicker(null)} />
         )}
+        {maker === "poll" && <PollForm onSend={sendSpecial} onClose={() => setMaker(null)} />}
+        {maker === "sticker" && <StickerMaker onSend={sendMySticker} onClose={() => setMaker(null)} />}
         {context && (
           <div className="context">
             <div>
               <b>{editing ? "Editing message" : `Replying to ${replyTo.name}`}</b>
-              <span>{context.text}</span>
+              <span>{context.text || "Sticker"}</span>
             </div>
             <button onClick={reset} aria-label="Cancel">
               <Icon name="close" />
@@ -219,9 +249,17 @@ export default function Chat({ messages, me, users, hidden, onUnread }) {
           </div>
         )}
         <form onSubmit={send}>
-          <button type="button" className="emoji-btn" onClick={() => setPicker(picker === "text" ? null : "text")} aria-expanded={picker === "text"} aria-label="Emoji">
+          <button type="button" className="emoji-btn" onClick={() => {
+              setMaker(null);
+              setPicker(picker === "text" ? null : "text");
+            }} aria-expanded={picker === "text"} aria-label="Emoji">
             🙂
           </button>
+          {!editing && (
+            <button type="button" className="icon-btn" onClick={() => open("poll")} aria-expanded={maker === "poll"} aria-label="Create a poll" title="Create a poll">
+              <Icon name="poll" />
+            </button>
+          )}
           <textarea
             id="chat-input"
             ref={inputRef}

@@ -60,5 +60,10 @@ monaco.editor.defineTheme("room-light", {
   colors: { "editor.background": "#ffffff", "editor.lineHighlightBorder": "#e6eaf2", "editorLineNumber.foreground": "#667085" },
 });
 
+// Monaco cancels unfinished work by rejecting promises; some browsers report that as an error.
+window.addEventListener("unhandledrejection", (e) => {
+  if (e.reason?.name === "Canceled") e.preventDefault();
+});
+
 loader.config({ monaco }); // Make @monaco-editor/react use this bundled instance.
 export default monaco;

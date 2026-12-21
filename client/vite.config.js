@@ -20,6 +20,7 @@ export default defineConfig({
     strictPort: true, // fail loudly instead of silently picking another port
     proxy: {
       "/socket.io": { target: "http://localhost:3001", ws: true }, // same origin in development, like production
+      "/stickers": "http://localhost:3001",
       "/health": "http://localhost:3001",
       "/ice": "http://localhost:3001", // STUN/TURN servers for voice calls
     },

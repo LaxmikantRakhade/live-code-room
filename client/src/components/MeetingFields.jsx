@@ -23,7 +23,7 @@ export function StartField({ value, minutes, onChange }) {
       <input type="datetime-local" value={value} min={earliestStart()} max={latestStart()} onChange={(e) => onChange(e.target.value)} required />
       {start > 0 && (
         <small>
-          {formatDate(start)} to {formatTime(start + minutes * 60_000)}. Guests who come early see a countdown.
+          {formatDate(start)} to {formatTime(start + minutes * 60_000)}
         </small>
       )}
     </label>

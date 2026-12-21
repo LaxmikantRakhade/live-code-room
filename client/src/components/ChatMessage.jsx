@@ -1,13 +1,16 @@
 import { isOnlyEmoji, QUICK_REACTIONS, splitEmoji } from "../emoji";
 import { findSticker } from "../stickers";
 import AnimatedEmoji from "./AnimatedEmoji.jsx";
+import Poll from "./Poll.jsx";
 import RichText from "./RichText.jsx";
 
 const ROLE_LABEL = { host: "Host", editor: "Editor" };
 
 const formatTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-function Body({ message }) {
+function Body({ message, me, roomId }) {
+  if (message.poll) return <Poll message={message} me={me} />;
+  if (message.image) return <img className="my-sticker-image" src={`/stickers/${roomId}/${message.image}`} alt={message.text || "Sticker"} width="140" height="140" />;
   const sticker = message.sticker && findSticker(message.sticker);
   if (sticker) {
     return (
@@ -59,7 +62,7 @@ function Reactions({ reactions, myUid, onReact }) {
   );
 }
 
-export default function ChatMessage({ message, me, others, reacting, onToggleReacting, onReact, onMoreEmoji, onReply, onEdit, onDelete, onJump }) {
+export default function ChatMessage({ message, me, roomId, others, reacting, onToggleReacting, onReact, onMoreEmoji, onReply, onEdit, onDelete, onJump }) {
   const mine = message.from === me?.uid;
   const roleLabel = ROLE_LABEL[message.role]; // the role when the message was sent
   const className = ["msg", mine && "mine", roleLabel && `from-${message.role}`].filter(Boolean).join(" ");
@@ -95,7 +98,7 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
         </button>
       )}
 
-      <Body message={message} />
+      <Body message={message} me={me} roomId={roomId} />
       <Reactions reactions={message.reactions} myUid={me?.uid} onReact={onReact} />
 
       {reacting && (
@@ -116,7 +119,7 @@ export default function ChatMessage({ message, me, others, reacting, onToggleRea
           React
         </button>
         <button onClick={onReply}>Reply</button>
-        {mine && !message.sticker && <button onClick={onEdit}>Edit</button>}
+        {mine && !message.sticker && !message.image && !message.poll && <button onClick={onEdit}>Edit</button>}
         {(mine || me?.role === "host") && <button onClick={onDelete}>Delete</button>}
       </div>
     </li>

@@ -1,6 +1,8 @@
 // Home page: enter a name, then create a room or join one by id or link.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { APP_NAME } from "../brand";
+import SavedFiles from "../components/SavedFiles.jsx";
 import ThemeButton from "../components/ThemeButton.jsx";
 import { LengthField, StartField } from "../components/MeetingFields.jsx";
 import { suggestedStart, toInputValue } from "../meeting";
@@ -17,6 +19,7 @@ function parseRoomId(input) {
 export default function Home() {
   const navigate = useNavigate();
   const [name, setName] = useState(() => storage.get("lcr-name"));
+  const [title, setTitle] = useState("");
   const [joinInput, setJoinInput] = useState("");
   const [error, setError] = useState("");
   const [minutes, setMinutes] = useState(60);
@@ -38,7 +41,7 @@ export default function Home() {
     e.preventDefault();
     if (!requireName()) return;
     setCreating(true);
-    const res = await request("create-room", { minutes, startsAt: planned ? new Date(start).getTime() : undefined });
+    const res = await request("create-room", { title, minutes, startsAt: planned ? new Date(start).getTime() : undefined });
     setCreating(false);
     if (res.error) return setError(res.error);
     storage.set(hostTokenKey(res.roomId), res.hostToken); // proves to the server that this browser is the host
@@ -59,30 +62,12 @@ export default function Home() {
       <header className="topbar">
         <a className="brand" href="/">
           <img src="/favicon.svg" alt="" width="22" height="22" />
-          <span>Live Code Room</span>
+          <span>{APP_NAME}</span>
         </a>
         <ThemeButton />
       </header>
       <main>
-        <section className="hero">
-          <h1>Run a coding interview in one link</h1>
-          <p>Write and run code together, talk, and keep time. Nothing to install and no account needed.</p>
-          <ul className="features">
-            <li>
-              <b>Shared editor</b>Named cursors, suggestions and error fixes
-            </li>
-            <li>
-              <b>Runs real code</b>JavaScript, Python, C, C++ and Java, with input
-            </li>
-            <li>
-              <b>Call and chat</b>Noise-filtered voice for the host and editors
-            </li>
-            <li>
-              <b>Planned meetings</b>Early guests see a countdown until you begin
-            </li>
-          </ul>
-        </section>
-
+        <h1>Code together, live</h1>
         <section className="card">
           <label htmlFor="name">Your name</label>
           <input
@@ -96,8 +81,10 @@ export default function Home() {
               setError("");
             }}
           />
-  
+
           <form className="create" onSubmit={createRoom}>
+            <label htmlFor="title">Room name (optional)</label>
+            <input id="title" value={title} maxLength={60} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />
             <LengthField minutes={minutes} onChange={setMinutes} />
             <fieldset className="choices">
               <legend>Start</legend>
@@ -115,11 +102,11 @@ export default function Home() {
               {creating ? "Creating room..." : planned ? "Create a planned room" : "Create a new room"}
             </button>
           </form>
-  
+
           <div className="or">
             <span>or</span>
           </div>
-  
+
           <form onSubmit={joinRoom} className="join">
             <input
               id="join"
@@ -133,13 +120,14 @@ export default function Home() {
             />
             <button type="submit">Join</button>
           </form>
-  
+
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
         </section>
+        <SavedFiles />
       </main>
     </div>
   );

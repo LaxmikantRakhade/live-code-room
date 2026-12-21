@@ -1,11 +1,11 @@
 // Host dialog: the length of the meeting, and whether it starts now or by itself at a chosen time.
 import { useEffect, useState } from "react";
-import { suggestedStart, toInputValue } from "../meeting";
+import { formatTime, suggestedStart, toInputValue } from "../meeting";
 import { request, socket } from "../socket";
 import { LengthField, StartField } from "./MeetingFields.jsx";
 import Icon from "./Icon.jsx";
 
-export default function MeetingSchedule({ plan, timer, onClose }) {
+export default function MeetingSchedule({ plan, timer, closesAt, onClose }) {
   const [start, setStart] = useState(() => toInputValue(plan?.at || suggestedStart()));
   const [minutes, setMinutes] = useState(timer.duration / 60);
   const [error, setError] = useState("");
@@ -45,6 +45,7 @@ export default function MeetingSchedule({ plan, timer, onClose }) {
         >
           <LengthField minutes={minutes} onChange={setMinutes} />
           <StartField value={start} minutes={minutes} onChange={setStart} />
+          {closesAt && <p className="muted">Room closes at {formatTime(closesAt)}</p>}
           {error && (
             <p className="error" role="alert">
               {error}

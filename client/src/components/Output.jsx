@@ -18,8 +18,7 @@ export default function Output({ output, onClear, stdin, setStdin, canRun, child
           {finished && <button onClick={onClear}>Clear</button>}
         </div>
         {children}
-        <pre aria-live="polite" tabIndex={0} aria-label="Program output">
-          {!output && <span className="muted">{canRun ? "Press Run to see the output here." : "Output from the host and editors appears here."}</span>}
+        <pre role="log" tabIndex={0} aria-label="Program output">
           {output?.pending && <span className="muted">Compiling and running...</span>}
           {finished && output.lines.length === 0 && <span className="muted">(no output)</span>}
           {output?.lines.map((line, i) => (
@@ -35,7 +34,7 @@ export default function Output({ output, onClear, stdin, setStdin, canRun, child
             <b>Input</b>
             <span className="muted">stdin</span>
           </label>
-          <textarea id="stdin" value={stdin} onChange={(e) => setStdin(e.target.value)} placeholder={"Program input, e.g.\n4 5"} spellCheck={false} maxLength={10000} />
+          <textarea id="stdin" value={stdin} onChange={(e) => setStdin(e.target.value)} spellCheck={false} maxLength={10000} />
         </div>
       )}
     </div>

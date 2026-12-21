@@ -45,12 +45,14 @@ const LANGUAGES = {
   c: {
     file: "main.c",
     compile: ["gcc", "-O2", "-std=c17", "-o", "main", "main.c", "-lm"],
+    linked: /\.c$/i, // other files of the project that belong to the program
     run: ["./main"],
     memory: 256 * MB,
   },
   cpp: {
     file: "main.cpp",
     compile: ["g++", "-O2", "-std=c++17", "-I", INCLUDE_DIR, "-o", "main", "main.cpp"],
+    linked: /\.(cpp|cc)$/i,
     run: ["./main"],
     memory: 256 * MB,
   },
@@ -170,10 +172,10 @@ const toLines = (text, type) =>
 const result = (lines, startedAt, exitCode = null) => ({ lines: lines.slice(0, MAX_LINES), ms: Date.now() - startedAt, exitCode });
 
 /**
- * Compiles (if needed) and runs `code` with `stdin`.
+ * Compiles (if needed) and runs `code` with `stdin`. `files` are other files of the project, for imports.
  * @returns {Promise<{lines: {type: "log"|"error"|"warn"|"info", text: string}[], ms: number, exitCode: number|null}>}
  */
-export async function runCode({ language, code, stdin = "" }) {
+export async function runCode({ language, code, stdin = "", files = [] }) {
   const startedAt = Date.now();
   const lang = LANGUAGES[language];
   if (!lang) return result([{ type: "error", text: `Unsupported language: ${String(language).slice(0, 20)}` }], startedAt);
@@ -193,10 +195,19 @@ export async function runCode({ language, code, stdin = "" }) {
     await fs.writeFile(file, source, { mode: 0o644 });
     if (sandboxUser) await fs.chown(file, sandboxUser.uid, sandboxUser.gid);
 
+    for (const extra of files) {
+      if (extra.name.toLowerCase() === lang.file.toLowerCase()) continue;
+      const target = path.join(dir, path.basename(extra.name));
+      await fs.writeFile(target, extra.code, { mode: 0o644 });
+      if (sandboxUser) await fs.chown(target, sandboxUser.uid, sandboxUser.gid);
+    }
+
     const lines = [];
 
     if (lang.compile) {
       const [cmd, ...args] = lang.compile;
+      const linked = files.filter((f) => lang.linked?.test(f.name) && f.name !== lang.file && !/\bmain\s*\(/.test(f.code)).map((f) => f.name);
+      if (linked.length) args.splice(args.indexOf(lang.file) + 1, 0, ...linked);
       const c = await exec(cmd, args, { cwd: dir, timeoutMs: compileTimeoutMs });
       if (c.code !== 0 || c.timedOut) {
         lines.push({ type: "info", text: "Compilation failed" });

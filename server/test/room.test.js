@@ -23,7 +23,7 @@ describe("rooms", () => {
     assert.equal(host.me.role, "host");
     assert.equal(guest.me.role, "editor");
     assert.match(host.roomId, /^[a-z0-9]{10}$/);
-    assert.ok(host.text.toString().includes("twoSum"), "new rooms start with the starter code");
+    assert.ok(host.text.toString().includes("Hello, world!"), "new rooms start with the starter code");
   });
 
   test("joining a room that does not exist fails without the host token", async () => {
@@ -178,7 +178,7 @@ describe("host controls", () => {
     assert.deepEqual(res.settings, { maxEditors: 1, maxViewers: 50, allowScreenshots: true, locked: false });
   });
 
-  test("only the host can set the interview question", async () => {
+  test("only the host can set the notes", async () => {
     const host = await createRoomAsHost(url);
     const guest = await joinAs(url, host.roomId, "Guest");
     const seen = once(guest.s, "question");
@@ -320,7 +320,7 @@ describe("planned meetings", () => {
     assert.equal(early.res.timer.duration, 5400);
   });
 
-  test("before the start only the host sees and changes the question and code", async () => {
+  test("before the start only the host sees and changes the notes and code", async () => {
     const s = await connect(url);
     const { roomId, hostToken } = await emit(s, "create-room", { minutes: 30, startsAt: Date.now() + 60_000 });
     const host = await joinAs(url, roomId, "Host", { hostToken });
@@ -398,6 +398,6 @@ describe("robustness", () => {
     // a malformed Yjs update from a real editor is ignored too
     host.s.emit("y-update", Buffer.from([0, 0, 0, 9, 9, 9]));
     await sleep(100);
-    assert.ok((await joinAs(url, host.roomId, "Probe")).text.toString().includes("twoSum"));
+    assert.ok((await joinAs(url, host.roomId, "Probe")).text.toString().includes("Hello, world!"));
   });
 });

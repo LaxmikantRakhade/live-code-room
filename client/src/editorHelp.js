@@ -9,6 +9,10 @@ const { CompletionItemKind: Kind, CompletionItemInsertTextRule: Rule } = monaco.
 
 const OWN_KIND = { variable: Kind.Variable, function: Kind.Function, class: Kind.Class };
 
+/** The code of this file and of the other opened files in the same language. */
+const openCode = (model) =>
+  [model, ...monaco.editor.getModels().filter((m) => m !== model && m.getLanguageId() === model.getLanguageId())].map((m) => m.getValue()).join("\n");
+
 for (const [language, { keywords, builtins, members, snippets }] of Object.entries(LANGUAGE_WORDS)) {
   monaco.languages.registerCompletionItemProvider(language, {
     triggerCharacters: ["."],
@@ -21,12 +25,12 @@ for (const [language, { keywords, builtins, members, snippets }] of Object.entri
       const dot = before.match(/(\w*)[)\]"'`]*\.$/);
       if (dot) {
         const list = Object.hasOwn(members, dot[1]) ? members[dot[1]] : /^\d+$/.test(dot[1]) ? [] : members["*"];
-        const own = /^\d+$/.test(dot[1]) ? [] : namesInCode(model.getValue(), language, { members: true, typing: word.word });
+        const own = /^\d+$/.test(dot[1]) ? [] : namesInCode(openCode(model), language, { members: true, typing: word.word });
         return { suggestions: [...list.map(item(Kind.Method, "1")), ...own.map(({ name }) => item(Kind.Property, "0")(name))] };
       }
       return {
         suggestions: [
-          ...namesInCode(model.getValue(), language, { typing: word.word }).map(({ name, kind }) => item(OWN_KIND[kind], "0")(name)),
+          ...namesInCode(openCode(model), language, { typing: word.word }).map(({ name, kind }) => item(OWN_KIND[kind], "0")(name)),
           ...Object.entries(snippets).map(([label, [detail, insertText]]) => ({
             label,
             detail,
@@ -113,10 +117,10 @@ export function showProblems(model, language, outputLines) {
   monaco.editor.setModelMarkers(model, OWNER, markers);
 }
 
-export const clearProblems = (model) => monaco.editor.setModelMarkers(model, OWNER, []);
+export const clearProblems = () => monaco.editor.removeAllMarkers(OWNER);
 
 /** An error disappears once its line is edited; errors below move with their code. */
-function trackProblems(model) {
+export function trackProblems(model) {
   return model.onDidChangeContent((e) => {
     let markers = monaco.editor.getModelMarkers({ owner: OWNER, resource: model.uri });
     if (!markers.length) return;
@@ -193,6 +197,6 @@ function offerQuickFixes(editor) {
 }
 
 export function attachEditorHelp(editor) {
-  const parts = [autoCorrect(editor), trackProblems(editor.getModel()), offerQuickFixes(editor)];
+  const parts = [autoCorrect(editor), offerQuickFixes(editor)];
   return () => parts.forEach((p) => p.dispose());
 }

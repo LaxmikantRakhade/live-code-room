@@ -20,28 +20,22 @@ const SHORTCUTS = [
   ["F1", "All editor commands"],
 ];
 
-function Toggle({ name, label, hint }) {
+function Toggle({ name, label }) {
   const settings = useSettings();
   return (
     <label className="setting">
-      <span>
-        {label}
-        {hint && <small>{hint}</small>}
-      </span>
+      <span>{label}</span>
       <input type="checkbox" role="switch" name={name} checked={settings[name]} onChange={(e) => updateSettings({ [name]: e.target.checked })} />
     </label>
   );
 }
 
-function Choice({ name, label, hint, options }) {
+function Choice({ name, label, options }) {
   const settings = useSettings();
   const index = options.findIndex(([value]) => value === settings[name]);
   return (
     <label className="setting">
-      <span>
-        {label}
-        {hint && <small>{hint}</small>}
-      </span>
+      <span>{label}</span>
       <select name={name} value={index} onChange={(e) => updateSettings({ [name]: options[Number(e.target.value)][0] })}>
         {options.map(([value, text], i) => (
           <option key={value} value={i}>
@@ -76,26 +70,25 @@ export default function SettingsPanel({ onClose }) {
             <Icon name="close" />
           </button>
         </header>
-        <p className="muted">These apply only to you and are remembered in this browser.</p>
 
         <h3>Appearance</h3>
-        <Choice name="theme" label="Theme" hint="The whole app, including the editor" options={[["system", "Match my device"], ["light", "Light"], ["dark", "Dark"]]} />
-        <Toggle name="highContrast" label="High contrast" hint="Stronger colours and borders, in light and dark" />
+        <Choice name="theme" label="Theme" options={[["system", "Match my device"], ["light", "Light"], ["dark", "Dark"]]} />
+        <Toggle name="highContrast" label="High contrast" />
 
         <h3>Accessibility</h3>
-        <Choice name="uiScale" label="Text size" hint="Header, chat, output and settings" options={[[0.9, "Small"], [1, "Normal"], [1.15, "Large"], [1.3, "Extra large"]]} />
-        <Toggle name="textSpacing" label="Easier reading" hint="More space between letters, words and lines" />
-        <Toggle name="reduceMotion" label="Reduce motion" hint="Emoji, stickers and effects stay still" />
-        <Toggle name="screenReader" label="Screen reader mode" hint="Optimises the editor for NVDA, JAWS and VoiceOver" />
-        <Toggle name="tabMovesFocus" label="Tab key leaves the editor" hint="For keyboard navigation, instead of inserting an indent" />
+        <Choice name="uiScale" label="Text size" options={[[0.9, "Small"], [1, "Normal"], [1.15, "Large"], [1.3, "Extra large"]]} />
+        <Toggle name="textSpacing" label="Wider text spacing" />
+        <Toggle name="reduceMotion" label="Reduce motion" />
+        <Toggle name="screenReader" label="Screen reader mode" />
+        <Toggle name="tabMovesFocus" label="Tab key moves to the next control" />
 
         <h3>Typing help</h3>
-        <Toggle name="autoCorrect" label="Auto-correct keywords" hint="retrun and retun become return. Undo brings back what you typed" />
-        <Toggle name="suggestions" label="Suggestions while typing" hint="Keywords, functions, snippets and names from your code" />
-        <Toggle name="acceptOnEnter" label="Enter accepts a suggestion" hint="When off, only Tab does" />
+        <Toggle name="autoCorrect" label="Auto-correct keywords" />
+        <Toggle name="suggestions" label="Suggestions while typing" />
+        <Toggle name="acceptOnEnter" label="Enter accepts a suggestion" />
         <Toggle name="autoClose" label="Close brackets and quotes" />
-        <Toggle name="showErrors" label="Underline errors after a run" hint="Also lists them under the editor, with a button to fix misspelled names" />
-        <Toggle name="spellCheck" label="Check spelling in chat" hint="Uses your browser's dictionary" />
+        <Toggle name="showErrors" label="Underline errors after a run" />
+        <Toggle name="spellCheck" label="Check spelling in chat" />
 
         <h3>Editor</h3>
         <Choice name="fontSize" label="Font size" options={[12, 13, 14, 16, 18, 20, 24, 28].map((n) => [n, `${n} px`])} />

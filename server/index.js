@@ -24,7 +24,8 @@ function isAllowedOrigin(req) {
   }
 }
 
-const app = createApp();
+const rooms = new Map();
+const app = createApp(rooms);
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   serveClient: false,
@@ -33,7 +34,7 @@ const io = new Server(httpServer, {
   pingTimeout: 20_000,
   allowRequest: (req, callback) => callback(null, isAllowedOrigin(req)),
 });
-const realtime = attachSocketHandlers(io);
+const realtime = attachSocketHandlers(io, rooms);
 
 httpServer.listen(config.port, () => {
   logger.info("server listening", {

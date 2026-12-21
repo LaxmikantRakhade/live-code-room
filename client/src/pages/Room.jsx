@@ -1,23 +1,27 @@
-// Room page: question, editor, output, chat, voice call and timer.
+// Room page: notes, files, editor, output, chat, voice call and timer.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import "../monaco";
+import monaco from "../monaco";
 import Editor from "@monaco-editor/react";
 import { MonacoBinding } from "y-monaco";
 import { createCollab } from "../collab";
-import { applyFix, attachEditorHelp, clearProblems, goToProblem, listProblems, onProblemsChange, showProblems } from "../editorHelp";
-import { inviteLink, planFromLink, readDraft, removeOldDrafts, saveDraft } from "../meeting";
+import { APP_NAME } from "../brand";
+import { draftFiles, readDraft, savedMeetings, saveDraft } from "../drafts";
+import { applyFix, attachEditorHelp, clearProblems, goToProblem, listProblems, onProblemsChange, showProblems, trackProblems } from "../editorHelp";
+import { formatTime, inviteLink, planFromLink } from "../meeting";
+import { canRunFile, downloadFiles, languageOf, MAIN, MAX_FILES, MAX_TOTAL_CHARS } from "../project";
 import { editorOptions, editorTheme, indentSize, useSettings } from "../settings";
 import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tabId } from "../socket";
 import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
 import Chat from "../components/Chat.jsx";
+import FileTabs from "../components/FileTabs.jsx";
 import Icon from "../components/Icon.jsx";
 import HostPanel from "../components/HostPanel.jsx";
 import MeetingSchedule from "../components/MeetingSchedule.jsx";
+import Notes from "../components/Notes.jsx";
 import Output from "../components/Output.jsx";
 import PeopleList from "../components/PeopleList.jsx";
 import Problems from "../components/Problems.jsx";
-import Question from "../components/Question.jsx";
 import ScreenGuard from "../components/ScreenGuard.jsx";
 import SettingsPanel from "../components/SettingsPanel.jsx";
 import ThemeButton from "../components/ThemeButton.jsx";
@@ -76,10 +80,16 @@ export default function Room() {
   const [showSettings, setShowSettings] = useState(false);
 
   const [language, setLanguage] = useState("javascript");
-  const [question, setQuestion] = useState("");
+  const [notes, setNotes] = useState("");
+  const [title, setTitle] = useState("");
+  const [uploadKey, setUploadKey] = useState("");
+  const [files, setFiles] = useState([{ id: MAIN, name: "main.js" }]);
+  const [activeId, setActiveId] = useState(MAIN);
   const [messages, setMessages] = useState([]);
   const [timer, setTimer] = useState(null);
   const [plan, setPlan] = useState(null); // planned start: { at, local } where local is on this device's clock
+  const [openedAt, setOpenedAt] = useState(null);
+  const [closesAt, setClosesAt] = useState(null); // on this device's clock
   const [output, setOutput] = useState(null);
   const [problems, setProblems] = useState([]);
   const [showChat, setShowChat] = useState(true);
@@ -90,8 +100,8 @@ export default function Room() {
 
   const [collab, setCollab] = useState(null);
   const [editor, setEditor] = useState(null);
+  const [opened, setOpened] = useState(null); // { id, model } of the file in the editor
   const collabRef = useRef(null);
-  const lastCodeRef = useRef(""); // lets the host restore the room if the server restarted
   const [retryCount, setRetryCount] = useState(0);
 
   // ---------- join the room and subscribe to room events ----------
@@ -100,7 +110,11 @@ export default function Room() {
 
     const onTimer = (t) => setTimer({ ...t, localEnds: Date.now() + t.remaining * 1000 });
 
-    const onPlan = ({ startsAt, startsIn }) => setPlan(startsAt ? { at: startsAt, local: Date.now() + startsIn } : null);
+    const onPlan = (next) => {
+      setPlan(next.startsAt ? { at: next.startsAt, local: Date.now() + next.startsIn } : null);
+      setOpenedAt(next.openedAt);
+      setClosesAt(next.closesIn === null ? null : Date.now() + next.closesIn);
+    };
     const openDocument = (yState) => {
       collabRef.current?.destroy();
       collabRef.current = createCollab(socket, yState);
@@ -109,15 +123,18 @@ export default function Room() {
 
     async function join() {
       const hostToken = storage.get(hostTokenKey(roomId)) || undefined;
+      // If the server lost the room, the host brings back the files: from this page, or from the saved copy.
       const draft = hostToken ? readDraft(roomId) : {};
+      const [main, ...others] = hostToken ? collabRef.current?.readFiles("javascript") || draftFiles(draft) : [];
       const res = await request("join-room", {
         roomId,
         name,
         clientKey,
         tabId,
         hostToken,
-        restore: hostToken ? { ...readRestore(roomId), question: draft.question, language: draft.language } : undefined,
-        lastCode: hostToken ? lastCodeRef.current || draft.code : undefined,
+        restore: hostToken ? { ...readRestore(roomId), question: draft.question, language: draft.language, title: draft.title } : undefined,
+        lastCode: main?.code,
+        lastFiles: others.map((f) => ({ name: f.name, code: f.code })),
       });
       if (res.error) {
         setError({ message: res.error, code: res.code });
@@ -130,7 +147,9 @@ export default function Room() {
       setSettings(res.settings);
       setLimits(res.limits);
       setLanguage(res.language);
-      setQuestion(res.question || "");
+      setNotes(res.question || "");
+      setTitle(res.title);
+      setUploadKey(res.uploadKey);
       onTimer(res.timer);
       onPlan(res);
       openDocument(res.yState);
@@ -144,20 +163,21 @@ export default function Room() {
     const onSchedule = (next) => {
       onPlan(next);
       if (!next.content) return;
-      // The meeting has started: guests now receive the question and the code.
+      // The meeting has started: guests now receive the notes and the code.
       setLanguage(next.content.language);
-      setQuestion(next.content.question);
+      setNotes(next.content.question);
       openDocument(next.content.yState);
     };
     const onRunStart = ({ by }) => setOutput({ pending: true, by, lines: [] });
     const onKicked = () => setError({ message: "The host removed you from this room.", code: "BANNED" });
+    const onClosed = () => setError({ message: "This meeting has ended.", code: "ROOM_CLOSED" });
     const onNotice = ({ text }) => setNotice(text);
     const onFatal = ({ message }) => setError({ message, code: "FATAL" });
 
     socket.on("connect", onConnect);
     socket.on("users", setUsers);
     socket.on("settings", setSettings);
-    socket.on("question", setQuestion);
+    socket.on("question", setNotes);
     socket.on("language-change", setLanguage);
     socket.on("chat", onChat);
     socket.on("chat-update", onChatUpdate);
@@ -167,6 +187,7 @@ export default function Room() {
     socket.on("run-start", onRunStart);
     socket.on("run-output", setOutput);
     socket.on("kicked", onKicked);
+    socket.on("room-closed", onClosed);
     socket.on("notice", onNotice);
     socket.on("fatal", onFatal);
     if (socket.connected) join();
@@ -175,7 +196,7 @@ export default function Room() {
       socket.off("connect", onConnect);
       socket.off("users", setUsers);
       socket.off("settings", setSettings);
-      socket.off("question", setQuestion);
+      socket.off("question", setNotes);
       socket.off("language-change", setLanguage);
       socket.off("chat", onChat);
       socket.off("chat-update", onChatUpdate);
@@ -185,6 +206,7 @@ export default function Room() {
       socket.off("run-start", onRunStart);
       socket.off("run-output", setOutput);
       socket.off("kicked", onKicked);
+      socket.off("room-closed", onClosed);
       socket.off("notice", onNotice);
       socket.off("fatal", onFatal);
       socket.emit("leave-room");
@@ -193,18 +215,47 @@ export default function Room() {
     };
   }, [roomId, name, validRoom, retryCount]);
 
-  // ---------- bind the editor to the shared document ----------
+  // ---------- files: one editor document per opened file, bound to the shared text ----------
+  useEffect(() => {
+    if (!collab) return;
+    const update = () => setFiles(collab.listFiles(language));
+    update();
+    return collab.onFiles(update);
+  }, [collab, language]);
+  const active = files.find((f) => f.id === activeId) || files[0]; // somebody may have deleted the open file
+  const model = opened?.id === active.id ? opened.model : null; // null for a moment while switching files
+  const fileLanguage = active.id === MAIN ? language : languageOf(active.name);
+
+  const openRef = useRef(new Map()); // file id -> { model, binding }
+  const viewsRef = useRef(new Map()); // file id -> cursor and scroll position
   useEffect(() => {
     if (!collab || !editor) return;
-    const binding = new MonacoBinding(collab.ytext, editor.getModel(), new Set([editor]), collab.awareness);
-    const remember = () => {
-      lastCodeRef.current = collab.ytext.toString();
-    };
-    remember();
-    collab.ytext.observe(remember);
+    const views = viewsRef.current;
+    let file = openRef.current.get(active.id);
+    if (!file) {
+      const text = collab.textOf(active.id);
+      const newModel = monaco.editor.createModel(text.toString(), "plaintext");
+      newModel.setEOL(monaco.editor.EndOfLineSequence.LF); // positions must match the shared text on Windows too
+      trackProblems(newModel);
+      file = { model: newModel, binding: new MonacoBinding(text, newModel, new Set([editor]), collab.awareness) };
+      openRef.current.set(active.id, file);
+    }
+    editor.setModel(file.model);
+    editor.restoreViewState(views.get(active.id) || null);
+    setOpened({ id: active.id, model: file.model });
     return () => {
-      collab.ytext.unobserve(remember);
-      binding.destroy();
+      views.set(active.id, editor.saveViewState());
+    };
+  }, [collab, editor, active.id]);
+  useEffect(() => {
+    if (!collab || !editor) return;
+    const open = openRef.current;
+    return () => {
+      for (const file of open.values()) {
+        file.binding.destroy();
+        file.model.dispose();
+      }
+      open.clear();
     };
   }, [collab, editor]);
 
@@ -228,32 +279,35 @@ export default function Room() {
   useEffect(() => {
     if (!isHost || !settings || !timer) return;
     const saved = readRestore(roomId);
-    const next = { ...saved, settings };
+    const next = { ...saved, settings, openedAt: openedAt ?? undefined };
     if (plan) Object.assign(next, { startsAt: plan.at, minutes: timer.duration / 60 });
     else if (saved.startsAt > Date.now() + 2000) delete next.startsAt; // cancelled, or started by hand
     else if (timer.running) next.minutes = timer.duration / 60; // the host added time
     storage.set(restoreKey(roomId), JSON.stringify(next));
-  }, [isHost, settings, plan, timer, roomId]);
+  }, [isHost, settings, plan, timer, openedAt, roomId]);
 
-  // The host's browser keeps a copy of the question and code.
+  // The host's browser keeps a copy of the notes and files.
   useEffect(() => {
     if (!isHost || !collab) return;
     let timeout;
-    const save = () => saveDraft(roomId, { code: collab.ytext.toString(), question, language });
+    const save = () => {
+      const [main, ...others] = collab.readFiles(language);
+      saveDraft(roomId, { title, question: notes, language, code: main.code, files: others.map(({ name, code }) => ({ name, code })) });
+    };
     const later = () => {
       clearTimeout(timeout);
       timeout = setTimeout(save, 500);
     };
     later();
-    collab.ytext.observe(later);
+    collab.doc.on("update", later);
     window.addEventListener("pagehide", save);
     return () => {
       clearTimeout(timeout);
-      collab.ytext.unobserve(later);
+      collab.doc.off("update", later);
       window.removeEventListener("pagehide", save);
     };
-  }, [isHost, collab, question, language, roomId]);
-  useEffect(removeOldDrafts, []);
+  }, [isHost, collab, notes, language, title, roomId]);
+  useEffect(() => void savedMeetings(), []); // deletes old copies
 
   // Remote cursor colours and name labels. Names and colours come from the server's user list,
   // never from other clients' awareness data, so they cannot inject CSS.
@@ -291,28 +345,38 @@ export default function Room() {
 
   useEffect(() => (editor ? attachEditorHelp(editor) : undefined), [editor]);
   useEffect(() => {
-    const size = indentSize(preferences, language);
-    editor?.getModel()?.updateOptions({
+    if (!model || model.isDisposed()) return;
+    monaco.editor.setModelLanguage(model, fileLanguage);
+    const size = indentSize(preferences, fileLanguage);
+    model.updateOptions({
       tabSize: size,
       indentSize: size,
       insertSpaces: true,
       bracketColorizationOptions: { enabled: preferences.bracketColors, independentColorPoolPerBracketType: false }, // belongs to the document, not the editor
     });
-  }, [editor, preferences, language]);
+  }, [model, preferences, fileLanguage]);
 
-  // Underline errors reported by the last run.
+  // Underline errors reported by the last run, once the file that was run is open.
+  const outputRef = useRef(null);
+  const unmarkedRef = useRef(false);
   useEffect(() => {
-    const model = editor?.getModel();
-    if (!model) return;
-    if (output && !output.pending && output.language) showProblems(model, output.language, output.lines);
-    else clearProblems(model);
-  }, [editor, output]);
+    if (!model || model.isDisposed()) return;
+    if (outputRef.current !== output) {
+      outputRef.current = output;
+      unmarkedRef.current = !!output && !output.pending && !!output.language;
+      clearProblems();
+    }
+    if (!unmarkedRef.current || output.file !== active.name) return;
+    unmarkedRef.current = false;
+    showProblems(model, output.language, output.lines);
+  }, [model, output, active.name]);
   useEffect(() => {
-    const model = editor?.getModel();
     if (!model) return;
-    const listener = onProblemsChange(() => setProblems(listProblems(model)));
+    const refresh = () => setProblems(model.isDisposed() ? [] : listProblems(model));
+    refresh();
+    const listener = onProblemsChange(refresh);
     return () => listener.dispose();
-  }, [editor]);
+  }, [model]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -345,33 +409,62 @@ export default function Room() {
     return () => clearInterval(id);
   }, [keepTrying]);
 
-  const currentCode = () => collabRef.current?.ytext.toString() ?? "";
+  const currentCode = () => collabRef.current?.textOf(active.id).toString() ?? "";
 
   function changeLanguage(next) {
     if (!canEdit) return;
-    setLanguage(next);
-    socket.emit("language-change", next);
+    shareLanguage(next);
     const label = LANGUAGES.find((l) => l.id === next)?.label || next;
     const replace =
       isTemplate(currentCode()) ||
       window.confirm(`Replace the current code with the ${label} starter template for everyone?\n\nOK: load the template\nCancel: keep the current code`);
-    if (replace) collabRef.current?.replaceAll(TEMPLATES[next]);
+    if (replace) collabRef.current?.replaceMain(TEMPLATES[next]);
   }
 
+  function shareLanguage(next) {
+    setLanguage(next);
+    socket.emit("language-change", next);
+  }
+
+  // ---------- file actions ----------
+
+  /** Adds a file and opens it. Returns false when there is no room for it. */
+  function addFile(fileName, code) {
+    const existing = collab.readFiles(language);
+    const size = existing.slice(1).reduce((n, f) => n + f.code.length, code.length);
+    if (existing.length > MAX_FILES || size > MAX_TOTAL_CHARS) {
+      setNotice(existing.length > MAX_FILES ? `A room can have ${MAX_FILES + 1} files.` : "The files of this room are too large.");
+      return false;
+    }
+    setActiveId(collab.addFile(fileName, code));
+    return true;
+  }
+
+  function openAsMain(next, code) {
+    if (!isTemplate(collab.textOf(MAIN).toString()) && !window.confirm(`Replace ${files[0].name} for everyone?`)) return;
+    shareLanguage(next);
+    collab.replaceMain(code);
+    setActiveId(MAIN);
+  }
+
+  const download = () => downloadFiles(collabRef.current ? collabRef.current.readFiles(language) : draftFiles(readDraft(roomId)), title || "files");
+
   async function run() {
-    if (running || !joined || !canEdit) return;
+    if (running || !joined || !canEdit || !canRunFile(active.name)) return;
     setRunning(true);
+    const others = collabRef.current.readFiles(language).filter((f) => f.id !== active.id);
     setOutput({ pending: true, by: myself?.name, lines: [] });
-    const res = await request("run", { language, code: currentCode(), stdin }, 60_000);
+    const res = await request("run", { language: fileLanguage, file: active.name, files: others.map((f) => ({ name: f.name, code: f.code })), code: currentCode(), stdin }, 60_000);
     setRunning(false);
-    setOutput(res.error ? { lines: [{ type: "error", text: res.error }], ms: 0, language, by: myself?.name } : res);
+    setOutput(res.error ? { lines: [{ type: "error", text: res.error }], ms: 0, by: myself?.name } : res);
   }
   const runRef = useRef(run);
   useEffect(() => {
     runRef.current = run;
   });
 
-  function onEditorMount(instance, monaco) {
+  function onEditorMount(instance) {
+    instance.getModel()?.dispose(); // files bring their own documents
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current());
     setEditor(instance);
   }
@@ -394,14 +487,6 @@ export default function Room() {
     } catch {
       setNotice("Your browser did not allow copying. Select the code and copy it instead.");
     }
-  }
-
-  function downloadCode() {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([currentCode()], { type: "text/plain" }));
-    link.download = `${language === "java" ? "Main" : "main"}.${{ javascript: "js", python: "py", c: "c", cpp: "cpp", java: "java" }[language]}`;
-    link.click();
-    URL.revokeObjectURL(link.href);
   }
 
   function saveName(e) {
@@ -453,6 +538,25 @@ export default function Room() {
     );
   }
 
+  if (error?.code === "ROOM_CLOSED") {
+    return (
+      <main className="home">
+        <div className="card">
+          <h2>This meeting has ended</h2>
+          <div className="row-actions">
+            {(collab || readDraft(roomId).code) && (
+              <button className="primary" onClick={download}>
+                <Icon name="download" />
+                Download files
+              </button>
+            )}
+            <button onClick={() => navigate("/")}>Create a new room</button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   if (error) {
     const canRetry = error.code === "ROOM_NOT_FOUND" || error.code === "ROOM_FULL" || !error.code;
     return (
@@ -491,10 +595,11 @@ export default function Room() {
       <header className="topbar">
         <a className="brand" href="/">
           <img src="/favicon.svg" alt="" width="22" height="22" />
-          <span>Live Code Room</span>
+          <span>{APP_NAME}</span>
         </a>
         <div className="roominfo">
           <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
+          {title && <b className="room-title">{title}</b>}
           <code title="Room id">{roomId}</code>
           <button onClick={copyLink} title="Copy the invite link">
             <Icon name={copied ? "check" : "link"} size={16} />
@@ -503,7 +608,7 @@ export default function Room() {
         </div>
         <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
-        {timer && <Timer timer={timer} canControl={canEdit} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
+        {timer && <Timer timer={timer} closing={closesAt ? `Room closes at ${formatTime(closesAt)}` : undefined} canControl={canEdit} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
         <div className="icon-group">
           <button className="icon-btn" onClick={() => setShowChat(!showChat)} aria-pressed={showChat} aria-label={showChat ? "Hide chat" : `Show chat${unread ? `, ${unread} new` : ""}`} title={showChat ? "Hide chat" : "Show chat"}>
             <Icon name="chat" />
@@ -526,7 +631,7 @@ export default function Room() {
         </button>
       </header>
       {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
-      {showSchedule && isHost && timer && <MeetingSchedule plan={plan} timer={timer} onClose={() => setShowSchedule(false)} />}
+      {showSchedule && isHost && timer && <MeetingSchedule plan={plan} timer={timer} closesAt={closesAt} onClose={() => setShowSchedule(false)} />}
       {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} onClose={() => setShowSettings(false)} />}
 
       {plan && isHost && <PlannedBar plan={plan} onChange={() => setShowSchedule(true)} />}
@@ -534,28 +639,35 @@ export default function Room() {
       <main className={showChat ? "workspace" : "workspace no-chat"}>
         {waiting && <WaitingRoom plan={plan} minutes={timer.duration / 60} />}
         <div className="editor-col" inert={waiting}>
-          <Question question={question} isHost={isHost} />
+          <Notes notes={notes} isHost={isHost} />
+          <FileTabs
+            files={files}
+            activeId={active.id}
+            canEdit={canEdit && !!collab}
+            onSelect={setActiveId}
+            onAdd={addFile}
+            onOpenMain={openAsMain}
+            onRename={(id, next) => collab.renameFile(id, next)}
+            onRemove={(id) => collab.removeFile(id)}
+            onDownload={download}
+            onError={setNotice}
+          />
           <div className="toolbar">
-            <select value={language} onChange={(e) => changeLanguage(e.target.value)} aria-label="Language" disabled={!canEdit}>
-              {LANGUAGES.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            {canEdit ? (
-              <span className="hint">Ctrl/Cmd + Enter to run</span>
-            ) : (
-              <span className="hint viewonly">You are a viewer: you can follow the code and chat. The host can give you edit access.</span>
+            {active.id === MAIN && (
+              <select value={language} onChange={(e) => changeLanguage(e.target.value)} aria-label="Language" disabled={!canEdit}>
+                {LANGUAGES.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
             )}
+            <span className={canEdit ? "hint" : "hint viewonly"}>{!canEdit && "View only"}</span>
             <button className="icon-btn" onClick={copyCode} aria-label="Copy code" title="Copy code">
               <Icon name="copy" />
             </button>
-            <button className="icon-btn" onClick={downloadCode} aria-label="Download code" title="Download code">
-              <Icon name="download" />
-            </button>
             {canEdit && (
-              <button className="run" onClick={run} disabled={running || !joined || !connected}>
+              <button className="run" onClick={run} disabled={running || !joined || !connected || !canRunFile(active.name)} title="Ctrl/Cmd + Enter">
                 <Icon name="play" size={15} />
                 {running ? "Running..." : "Run"}
               </button>
@@ -564,7 +676,6 @@ export default function Room() {
           <div className="editor">
             <Editor
               theme={editorTheme(preferences)}
-              language={language}
               onMount={onEditorMount}
               loading={<p className="muted">Loading editor...</p>}
               options={editorOptions(preferences, { readOnly: !canEdit })}
@@ -574,7 +685,7 @@ export default function Room() {
             {preferences.showErrors && <Problems problems={problems} canEdit={canEdit} onGoTo={(p) => goToProblem(editor, p)} onFix={(p) => applyFix(editor, p)} />}
           </Output>
         </div>
-        <Chat messages={messages} me={myself} users={users} hidden={!showChat} onUnread={setUnread} />
+        <Chat roomId={roomId} uploadKey={uploadKey} onError={setNotice} messages={messages} me={myself} users={users} hidden={!showChat} onUnread={setUnread} />
       </main>
     </div>
   );

@@ -12,7 +12,8 @@ const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const STUN_SERVERS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"];
 
-export function createApp() {
+/** @param {Map<string, import("./room.js").Room>} rooms */
+export function createApp(rooms) {
   const app = express();
   app.disable("x-powered-by");
   if (config.trustProxy) app.set("trust proxy", 1);
@@ -59,6 +60,32 @@ export function createApp() {
     res.set("Cache-Control", "no-store").json({ iceServers });
   });
 
+  // Stickers made by people. Uploading needs the key given to people in the room; the header also rules out other sites.
+  app.post(
+    "/stickers/:roomId",
+    (req, res, next) => {
+      const room = rooms.get(req.params.roomId);
+      const session = room?.uploader(req.get("x-upload-key"));
+      if (!session) return res.status(403).json({ error: "You are not in this room." });
+      if (!session.mayUpload()) return res.status(429).json({ error: "You are sending stickers too quickly. Try again in a moment." });
+      Object.assign(res.locals, { room, session });
+      next();
+    },
+    express.raw({ type: () => true, limit: config.limits.maxStickerBytes }),
+    (req, res) => {
+      const { room, session } = res.locals;
+      const result = room.stickers.add(Buffer.isBuffer(req.body) ? req.body : null, session.uid);
+      res.status(result.error ? 400 : 201).json(result);
+    },
+  );
+
+  app.get("/stickers/:roomId/:id", (req, res, next) => {
+    const sticker = rooms.get(req.params.roomId)?.stickers.get(req.params.id);
+    if (!sticker) return next();
+    res.set({ "Content-Type": sticker.type, "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "private, max-age=7200", "X-Robots-Tag": "noindex" });
+    res.end(sticker.data);
+  });
+
   if (fs.existsSync(DIST_DIR)) {
     // Hashed assets never change, so they can be cached for a year; index.html must always be revalidated.
     app.use(
@@ -76,7 +103,8 @@ export function createApp() {
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     const status = err.status || err.statusCode || 500;
-    res.status(status).json({ error: status === 404 ? "Not found" : "Internal server error" });
+    const message = { 404: "Not found", 413: "The picture is too large." }[status];
+    res.status(status).json({ error: message || (status < 500 ? "Invalid request" : "Internal server error") });
   });
 
   return app;

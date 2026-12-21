@@ -32,10 +32,6 @@ export default function HostPanel({ users, settings, limits, onClose }) {
             <Icon name="close" />
           </button>
         </header>
-        <p className="muted">
-          <b>Editors</b> can edit and run code, control the timer and join the voice call. <b>Viewers</b> can follow the code and use the chat.
-        </p>
-
         <div className="limits">
           <label>
             <span>Maximum viewers</span>
@@ -63,21 +59,12 @@ export default function HostPanel({ users, settings, limits, onClose }) {
 
         <label className="toggle">
           <input type="checkbox" checked={settings.locked} onChange={(e) => handle("settings", { locked: e.target.checked })} />
-          <span>
-            <b>Lock the room</b>
-            <small>Nobody new can join, even with the link. People who have already been here can come back.</small>
-          </span>
+          <span>Lock the room</span>
         </label>
 
         <label className="toggle">
           <input type="checkbox" checked={settings.allowScreenshots} onChange={(e) => handle("settings", { allowScreenshots: e.target.checked })} />
-          <span>
-            <b>Allow screenshots</b>
-            <small>
-              When off, everyone except you sees a watermark with their name, and the room is hidden while they press screenshot keys or switch windows. Browsers cannot fully block
-              screenshots, especially on phones.
-            </small>
-          </span>
+          <span>Allow screenshots</span>
         </label>
 
         {error && (
@@ -137,9 +124,6 @@ export default function HostPanel({ users, settings, limits, onClose }) {
             ))}
           </tbody>
         </table>
-        <p className="muted small">
-          New people join as editors while there is room, otherwise as viewers. Lowering the editor limit turns the most recent editors into viewers. Removed people cannot rejoin this room.
-        </p>
       </section>
     </div>
   );

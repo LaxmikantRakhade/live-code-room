@@ -1,6 +1,5 @@
 // Meeting lengths, times and the invite link.
 import { useEffect, useState } from "react";
-import { storage } from "./socket";
 
 export const LENGTHS = [
   [30, "30 minutes"],
@@ -40,27 +39,6 @@ export const suggestedStart = () => Math.ceil((Date.now() + 10 * 60_000) / 900_0
 export function inviteLink(roomId, plan, minutes) {
   const link = `${window.location.origin}/room/${roomId}`;
   return plan ? `${link}?at=${plan.at}&len=${minutes}` : link;
-}
-
-const draftKey = (roomId) => `lcr-draft-${roomId}`;
-const DRAFT_DAYS = 8;
-
-/** The host's browser keeps the question and code, so prepared work survives a server restart. */
-export function saveDraft(roomId, draft) {
-  storage.set(draftKey(roomId), JSON.stringify({ ...draft, savedAt: Date.now() }));
-}
-export function readDraft(roomId) {
-  try {
-    return JSON.parse(storage.get(draftKey(roomId))) || {};
-  } catch {
-    return {};
-  }
-}
-export function removeOldDrafts() {
-  for (const key of storage.keys("lcr-draft-")) {
-    const { savedAt = 0 } = readDraft(key.slice("lcr-draft-".length));
-    if (Date.now() - savedAt > DRAFT_DAYS * 86_400_000) storage.remove(key);
-  }
 }
 
 /** Reads the planned time from an invite link; null when missing, damaged or over. */

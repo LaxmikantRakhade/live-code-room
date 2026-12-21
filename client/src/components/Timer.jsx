@@ -5,13 +5,13 @@ import Icon from "./Icon.jsx";
 
 const EXTEND_MINUTES = 30;
 
-export default function Timer({ timer, canControl, onSetTime }) {
+export default function Timer({ timer, closing, canControl, onSetTime }) {
   const ticking = useSecondsUntil(timer.running ? timer.localEnds : null);
   const left = timer.running ? ticking : timer.remaining;
   const send = (action, minutes) => socket.emit("timer", { action, minutes });
 
   return (
-    <div className={`timer ${left === 0 ? "up" : left <= 300 ? "low" : ""}`} role="timer" aria-label="Meeting timer">
+    <div className={`timer ${left === 0 ? "up" : left <= 300 ? "low" : ""}`} role="timer" aria-label="Meeting timer" title={closing}>
       <b>{left === 0 ? "Time's up" : formatCountdown(left)}</b>
       {canControl &&
         (timer.running ? (

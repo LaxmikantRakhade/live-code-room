@@ -4,6 +4,8 @@ import crypto from "node:crypto";
 import * as Y from "yjs";
 import { ChatLog } from "./chat.js";
 import { config } from "./config.js";
+import { SOCKET_LIMITS, tokenBucket } from "./rateLimit.js";
+import { StickerStore } from "./stickerStore.js";
 import { LANGUAGE_IDS } from "./runner.js";
 
 const { limits } = config;
@@ -16,21 +18,7 @@ const validMinutes = (minutes) => MEETING_MINUTES.includes(minutes);
 
 const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
 
-export const STARTER_CODE = `// Welcome to Live Code Room.
-// Everyone with edit access can type here at the same time.
-// Press Run (Ctrl/Cmd + Enter) to execute the code; the output is shared with the room.
-
-function twoSum(nums, target) {
-  const seen = new Map();
-  for (let i = 0; i < nums.length; i++) {
-    const need = target - nums[i];
-    if (seen.has(need)) return [seen.get(need), i];
-    seen.set(nums[i], i);
-  }
-  return [];
-}
-
-console.log(twoSum([2, 7, 11, 15], 9)); // [0, 1]
+export const STARTER_CODE = `console.log("Hello, world!");
 `;
 
 // ---------- input sanitising ----------
@@ -45,8 +33,26 @@ export const sanitize = {
     const name = String(value ?? "").replace(CONTROL_CHARS, "").replace(/\s+/g, " ").trim().slice(0, limits.maxNameChars);
     return name || "Guest";
   },
+  title: (value) => String(value ?? "").replace(CONTROL_CHARS, "").replace(/\s+/g, " ").trim().slice(0, limits.maxTitleChars),
   text: (value, max) => String(value ?? "").replace(/\r\n/g, "\n").slice(0, max),
 };
+
+const PROJECT_FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9]{1,8})?$/;
+
+/** Extra code files next to the main one: valid, unique names and a total size limit. */
+export function cleanProjectFiles(files) {
+  if (!Array.isArray(files)) return [];
+  const names = new Set();
+  let total = 0;
+  return files.slice(0, limits.maxProjectFiles).flatMap((file) => {
+    const { name, code } = file || {};
+    if (typeof name !== "string" || name.length > 40 || !PROJECT_FILE_NAME.test(name) || names.has(name.toLowerCase()) || typeof code !== "string") return [];
+    total += code.length;
+    if (total > limits.maxProjectChars) return [];
+    names.add(name.toLowerCase());
+    return [{ name, code }];
+  });
+}
 
 export const newRoomId = () => {
   // 10 characters from [a-z0-9]: about 51 bits of entropy, not guessable by enumeration.
@@ -69,20 +75,33 @@ export class Room {
    * @param {string} id
    * @param {{ hostToken: string, seedCode?: string }} options
    */
-  constructor(id, { hostToken, seedCode }) {
+  constructor(id, { hostToken, seedCode, seedFiles }) {
     this.id = id;
     this.hostTokenHash = hash(hostToken);
     this.doc = new Y.Doc();
     const seed = typeof seedCode === "string" && seedCode.trim() && seedCode.length <= limits.maxCodeChars ? seedCode : STARTER_CODE;
     this.doc.getText("code").insert(0, seed);
 
+    for (const { name, code } of cleanProjectFiles(seedFiles)) {
+      const fileId = crypto.randomUUID();
+      this.doc.getMap("files").set(fileId, name);
+      this.doc.getText(`file:${fileId}`).insert(0, code);
+    }
+    this.docBytes = 0;
+
     this.question = "";
     this.language = "javascript";
-    this.chat = new ChatLog();
+    this.title = "";
+    this.stickers = new StickerStore();
+    this.chat = new ChatLog((message) => message.image && this.stickers.remove(message.image));
     this.timer = { duration: 60 * 60, remaining: 60 * 60, running: false, endsAt: null, warned: false };
     this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true, locked: false };
     /** Planned start of the meeting (epoch ms), or null. The timer starts by itself at that moment. */
     this.startsAt = null;
+    /** When the room opened for everyone; it closes two hours later. Null while waiting for a planned start. */
+    this.openedAt = Date.now();
+    this.meetingStarted = false;
+    this.closeWarned = false;
 
     /** socketId -> public user object */
     this.users = new Map();
@@ -154,10 +173,15 @@ export class Room {
       readSeq: 0,
     };
     this.users.set(socketId, user);
-    this.sessions.set(socketId, { clientKey, tabId });
+    this.sessions.set(socketId, { clientKey, tabId, uid: user.uid, uploadKey: newSecret(), mayUpload: tokenBucket(SOCKET_LIMITS.upload) });
     this.members.add(clientKey);
     this.emptySince = null;
     return user;
+  }
+
+  /** The session that owns an upload key, or undefined. */
+  uploader(key) {
+    return typeof key === "string" && key ? [...this.sessions.values()].find((s) => safeEqual(hash(s.uploadKey), hash(key))) : undefined;
   }
 
   removeUser(socketId) {
@@ -198,14 +222,17 @@ export class Room {
   setSchedule({ startsAt, minutes }) {
     if (startsAt === null) {
       this.startsAt = null;
+      this.openedAt ??= Date.now();
       return null;
     }
     const ahead = startsAt - Date.now();
     if (!Number.isInteger(startsAt) || ahead <= 0) return "Choose a start time in the future.";
     if (ahead > limits.maxScheduleAheadMs) return "The meeting can be planned up to 7 days ahead.";
     if (!validMinutes(minutes)) return "Choose a length of 30, 60, 90 or 120 minutes.";
+    if (this.meetingStarted) return "This meeting has already started. Create a new room for another meeting.";
     this.timerAction("set", minutes);
     this.startsAt = startsAt;
+    this.openedAt = null;
     return null;
   }
 
@@ -217,14 +244,36 @@ export class Room {
   /** Starts the timer when the planned time has come. Returns true if it did. */
   startIfDue() {
     if (!this.startsAt || Date.now() < this.startsAt) return false;
-    this.startsAt = null;
+    this.open();
     this.timerAction("reset");
     this.timerAction("start");
     return true;
   }
 
+  /** The planned start has come, or the host starts early. */
+  open() {
+    this.startsAt = null;
+    this.openedAt ??= Date.now();
+  }
+
+  get closesAt() {
+    return this.openedAt === null ? null : this.openedAt + limits.maxRoomMs;
+  }
+
+  /** Called regularly: "warning" once five minutes before the room closes, "closed" at the end, otherwise null. */
+  closeNotice() {
+    if (this.closesAt === null) return null;
+    const left = this.closesAt - Date.now();
+    if (left <= 0) return "closed";
+    if (left > WARNING_SECONDS * 1000 || this.closeWarned) return null;
+    this.closeWarned = true;
+    return "warning";
+  }
+
   /** Brings back what the host's browser remembers after the server lost the room. */
-  restore({ settings, startsAt, minutes, question, language }) {
+  restore({ settings, startsAt, minutes, question, language, openedAt, title }) {
+    this.title = sanitize.title(title);
+    if (Number.isInteger(openedAt) && openedAt < Date.now()) this.openedAt = openedAt;
     this.question = sanitize.text(question, limits.maxQuestionChars);
     if (LANGUAGE_IDS.includes(language)) this.language = language;
     this.updateSettings(settings && typeof settings === "object" ? settings : {});
@@ -238,6 +287,7 @@ export class Room {
     if (left <= 0) return;
     this.timerAction("set", minutes);
     this.timer.remaining = left;
+    this.openedAt = startsAt;
     this.timerAction("start");
   }
 
@@ -266,13 +316,19 @@ export class Room {
     return { duration: t.duration, remaining, running: t.running && remaining > 0 };
   }
 
+  /** The timer never runs past the moment the room closes. */
+  #endOf(seconds) {
+    return Math.min(Date.now() + seconds * 1000, this.closesAt ?? Infinity);
+  }
+
   /** Applies a timer action. Returns false when the action is invalid or changes nothing. */
   timerAction(action, minutes) {
     const t = this.timer;
     const now = this.timerState().remaining;
     if (action === "start" && !t.running && now > 0) {
       t.running = true;
-      t.endsAt = Date.now() + now * 1000;
+      t.endsAt = this.#endOf(now);
+      this.meetingStarted = true;
     } else if (action === "pause" && t.running) {
       t.running = false;
       t.remaining = now;
@@ -288,7 +344,7 @@ export class Room {
       t.duration += added;
       t.remaining = now + added;
       t.running = run;
-      t.endsAt = run ? Date.now() + t.remaining * 1000 : null;
+      t.endsAt = run ? this.#endOf(t.remaining) : null;
     } else if (action === "set" && validMinutes(minutes)) {
       t.duration = minutes * 60;
       t.remaining = t.duration;
@@ -324,7 +380,7 @@ export class Room {
 
   /** The planned start. `startsIn` lets clients with a wrong clock count down correctly. */
   schedule() {
-    return { startsAt: this.startsAt, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : null };
+    return { startsAt: this.startsAt, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : null, openedAt: this.openedAt, closesIn: this.closesAt && this.closesAt - Date.now() };
   }
 
   content() {
@@ -336,6 +392,7 @@ export class Room {
     const open = this.isOpenTo(me);
     return {
       roomId: this.id,
+      title: this.title,
       me,
       users: this.list(),
       ...(open ? this.content() : { yState: EMPTY_DOC, question: "", language: "javascript" }),
@@ -350,6 +407,7 @@ export class Room {
   destroy() {
     for (const t of this.pendingLeaves.values()) clearTimeout(t);
     this.pendingLeaves.clear();
+    this.stickers.clear();
     this.doc.destroy();
   }
 }

@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import { config } from "./config.js";
 import { KeyedCounter, socketLimiter } from "./rateLimit.js";
 import { LANGUAGE_IDS, runCode } from "./runner.js";
-import { Room, canCall, canControlTimer, canEdit, canRun, isHost, newRoomId, newSecret, ROLES, sanitize } from "./room.js";
+import { Room, canCall, canControlTimer, canEdit, canRun, isHost, newRoomId, newSecret, ROLES, cleanProjectFiles, sanitize } from "./room.js";
 import { logger } from "./logger.js";
 
 const { limits } = config;
@@ -26,11 +26,11 @@ export function clientIp(handshake) {
 /**
  * Registers all real-time handlers on `io`.
  * @param {import("socket.io").Server} io
+ * @param {Map<string, Room>} rooms
  * @returns {{ rooms: Map<string, Room>, close: () => void }}
  */
-export function attachSocketHandlers(io) {
-  /** @type {Map<string, Room>} */
-  const rooms = new Map();
+export function attachSocketHandlers(io, rooms) {
+  const closedRooms = new Map(); // id -> time, so a finished meeting cannot be reopened
   const connectionsPerIp = new KeyedCounter();
   const roomCreationsPerIp = new KeyedCounter();
 
@@ -82,18 +82,36 @@ export function attachSocketHandlers(io) {
     io.to(room.id).emit("timer", room.timerState());
   }
 
-  // Start planned meetings on time, and announce the end.
+  /** Ends a room for everyone. */
+  function closeRoom(room) {
+    io.to(room.id).emit("room-closed");
+    io.in(room.id).socketsLeave(room.id);
+    room.users.clear();
+    room.sessions.clear();
+    room.destroy();
+    rooms.delete(room.id);
+    closedRooms.set(room.id, Date.now());
+    logger.info("room closed", { roomId: room.id });
+  }
+
+  // Start planned meetings on time, announce the end, and close rooms after two hours.
   const scheduler = setInterval(() => {
     for (const room of rooms.values()) {
       if (room.startIfDue()) {
         sendSchedule(room);
         systemMessage(room, "The meeting has started");
       }
+      const closing = room.closeNotice();
+      if (closing === "closed") {
+        closeRoom(room);
+        continue;
+      }
+      if (closing === "warning") systemMessage(room, "This room closes in 5 minutes. Download your files if you need them.");
       const notice = room.timerNotice();
-      if (notice === "warning") systemMessage(room, "5 minutes left");
+      if (notice === "warning" && !closing) systemMessage(room, "5 minutes left");
       if (notice === "ended") {
         io.to(room.id).emit("timer", room.timerState());
-        systemMessage(room, "Time is up. The room stays open, and the host can add 30 minutes to meetings shorter than 2 hours.");
+        systemMessage(room, "Time is up");
       }
     }
   }, 500);
@@ -110,6 +128,7 @@ export function attachSocketHandlers(io) {
   // Remove rooms that have been empty for a while, so memory stays bounded.
   const sweeper = setInterval(() => {
     const now = Date.now();
+    for (const [id, time] of closedRooms) if (now - time > 24 * 60 * 60 * 1000) closedRooms.delete(id);
     for (const [id, room] of rooms) {
       if (room.users.size === 0 && !room.startsAt && room.emptySince && now - room.emptySince > limits.emptyRoomTtlMs) {
         room.destroy();
@@ -190,6 +209,7 @@ export function attachSocketHandlers(io) {
       const hostToken = newSecret();
       const created = new Room(roomId, { hostToken });
       if (isObject(data)) {
+        created.title = sanitize.title(data.title);
         const planError = data.startsAt ? created.setSchedule(data) : created.setLength(data.minutes);
         if (planError) {
           created.destroy();
@@ -211,6 +231,8 @@ export function attachSocketHandlers(io) {
       if (!roomId) return reply({ error: "That room link is not valid.", code: "INVALID_ROOM" });
       if (!clientKey) return reply({ error: "Invalid request." });
 
+      const ended = { error: "This meeting has ended.", code: "ROOM_CLOSED" };
+      if (closedRooms.has(roomId)) return reply(ended);
       let target = rooms.get(roomId);
       if (!target) {
         // Rooms live in memory. After a server restart the host's browser still holds the host token,
@@ -219,8 +241,13 @@ export function attachSocketHandlers(io) {
           return reply({ error: "This room does not exist or has expired. Ask the host to open it again.", code: "ROOM_NOT_FOUND" });
         }
         if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
-        target = new Room(roomId, { hostToken, seedCode: typeof data.lastCode === "string" ? data.lastCode : undefined });
+        target = new Room(roomId, { hostToken, seedCode: typeof data.lastCode === "string" ? data.lastCode : undefined, seedFiles: data.lastFiles });
         if (isObject(data.restore)) target.restore(data.restore);
+        if (target.closeNotice() === "closed") {
+          target.destroy();
+          closedRooms.set(roomId, Date.now());
+          return reply(ended);
+        }
         rooms.set(roomId, target);
         logger.info("room restored by host", { roomId });
       }
@@ -247,7 +274,7 @@ export function attachSocketHandlers(io) {
 
       if (room === target && target.users.has(socket.id)) {
         // Same socket joining the same room again (client retry): just resend the state.
-        return reply(target.snapshot(me()));
+        return reply({ ...target.snapshot(me()), uploadKey: target.sessions.get(socket.id).uploadKey });
       }
       leaveCurrentRoom({ announce: true });
 
@@ -262,7 +289,7 @@ export function attachSocketHandlers(io) {
         for (const u of target.enforceEditorLimit()) endCall(target, u, "The editor limit changed and you are now a viewer.");
       }
 
-      reply(target.snapshot(user));
+      reply({ ...target.snapshot(user), uploadKey: target.sessions.get(socket.id).uploadKey });
       broadcastUsers(target);
       io.to(roomId).emit("settings", target.settings);
       if (!isRejoin) systemMessage(target, `${user.name} joined the room`);
@@ -281,6 +308,11 @@ export function attachSocketHandlers(io) {
     on("y-update", (update) => {
       if (!mayEdit()) return;
       if (!isBinary(update) || update.length > limits.maxSocketPayloadBytes) return;
+      room.docBytes += update.length;
+      if (room.docBytes > limits.maxDocBytes) {
+        socket.emit("notice", { text: "This room has reached its size limit, so changes are no longer saved. Download your files and create a new room." });
+        return;
+      }
       const before = room.code.length;
       try {
         Y.applyUpdate(room.doc, new Uint8Array(update), socket.id);
@@ -327,12 +359,14 @@ export function attachSocketHandlers(io) {
       if (running) return reply({ error: "Your previous run is still in progress." });
 
       const r = room;
+      const files = cleanProjectFiles(data.files);
+      const file = typeof data.file === "string" ? data.file.slice(0, 40) : "main";
       const by = me().name;
       running = true;
       sendToOpen("run-start", { by });
       try {
-        const result = await runCode({ language: data.language, code: data.code, stdin: sanitize.text(data.stdin, limits.maxStdinChars) });
-        const output = { ...result, by, language: data.language };
+        const result = await runCode({ language: data.language, code: data.code, stdin: sanitize.text(data.stdin, limits.maxStdinChars), files });
+        const output = { ...result, by, language: data.language, file };
         reply(output);
         if (rooms.get(r.id) === r && room === r) sendToOpen("run-output", output);
       } finally {
@@ -344,7 +378,8 @@ export function attachSocketHandlers(io) {
 
     on("chat", (data) => {
       const user = me();
-      const message = user && room.chat.send(user, data);
+      const image = user && typeof data?.image === "string" ? room.stickers.send(data.image, user.uid) : null;
+      const message = user && room.chat.send(user, data, image);
       if (message) io.to(room.id).emit("chat", message);
     });
 
@@ -356,6 +391,18 @@ export function attachSocketHandlers(io) {
       const user = me();
       if (!user || !isObject(data)) return;
       const message = room.chat.react(user, data);
+      if (message) sendUpdates([message]);
+    });
+
+    on("poll-vote", (data) => {
+      const user = me();
+      const message = user && isObject(data) && room.chat.vote(user, data);
+      if (message) sendUpdates([message]);
+    });
+
+    on("poll-close", (data) => {
+      const user = me();
+      const message = user && isObject(data) && room.chat.closePoll(user, data, { isHost: isHost(user) });
       if (message) sendUpdates([message]);
     });
 
@@ -389,7 +436,7 @@ export function attachSocketHandlers(io) {
       if (data.action === "extend" && !isHost(me())) return;
       if (!room.timerAction(data.action, data.minutes)) return;
       if (data.action === "start" && room.startsAt) {
-        room.startsAt = null;
+        room.open();
         sendSchedule(room);
         systemMessage(room, "The meeting has started");
         return;
@@ -500,7 +547,6 @@ export function attachSocketHandlers(io) {
   });
 
   return {
-    rooms,
     close() {
       clearInterval(sweeper);
       clearInterval(scheduler);

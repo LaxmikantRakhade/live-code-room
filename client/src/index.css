@@ -117,6 +117,7 @@ select { padding: 6px 8px; }
 .workspace { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
 .editor-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.toolbar select { flex: none; }
 .hint { color: var(--muted); font-size: 13px; flex: 1; }
 .editor { flex: 1; min-height: 240px; }
 .editor .muted { padding: 16px; }
@@ -160,7 +161,7 @@ select { padding: 6px 8px; }
 .viewonly { color: var(--yellow); }
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: grid; place-items: center; padding: 16px; z-index: 50; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; width: min(640px, 100%); max-height: 90vh; overflow: auto; }
-.panel-head { display: flex; justify-content: space-between; align-items: center; }
+.panel-head { margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
 .panel-head h2 { margin: 0; font-size: 19px; }
 .panel p { margin: 6px 0 12px; }
 .small { font-size: 12px; }
@@ -200,8 +201,8 @@ button.danger { background: var(--bad-bg); border-color: var(--bad-line); color:
 .offline { background: var(--bad-bg); color: var(--bad-ink); padding: 8px 14px; font-size: 14px; text-align: center; }
 .offline code { background: var(--bad-line); }
 
-/* interview question box */
-.question { border-bottom: 1px solid var(--line); background: var(--panel); }
+/* notes */
+.notes { border-bottom: 1px solid var(--line); background: var(--panel); }
 .q-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
 .q-toggle { background: transparent; border: 0; font-weight: 600; padding: 4px 0; flex: 1; text-align: left; }
 .q-text { margin: 0; padding: 0 12px 10px; white-space: pre-wrap; max-height: 140px; overflow: auto; font-size: 14px; }
@@ -337,10 +338,10 @@ button.danger { background: var(--bad-bg); border-color: var(--bad-line); color:
 kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--raised); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; }
 
 /* the editor has its own font size, and zooming it would misplace the mouse */
-.topbar, .question, .toolbar, .output, .chat, .panel { zoom: var(--ui-scale, 1); }
+.topbar, .notes, .toolbar, .output, .chat, .panel { zoom: var(--ui-scale, 1); }
 .overlay .panel { max-height: calc(90vh / var(--ui-scale, 1)); }
 [data-high-contrast] :is(button, input, select, textarea, a):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-[data-text-spacing] :is(.topbar, .question, .toolbar, .chat, .panel) { letter-spacing: .06em; word-spacing: .14em; line-height: 1.75; }
+[data-text-spacing] :is(.topbar, .notes, .toolbar, .chat, .panel) { letter-spacing: .06em; word-spacing: .14em; line-height: 1.75; }
 [data-reduce-motion] *, [data-reduce-motion] *::before, [data-reduce-motion] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 /* ":root" makes these win over the editor styles, which load later. The quick fix menu measures its width too small and cuts the text */
 :root .action-widget { min-width: 300px; }
@@ -400,12 +401,12 @@ button:hover:not(:disabled) { border-color: var(--line-strong); background-image
 /* ---------- home page ---------- */
 .landing { min-height: 100vh; display: flex; flex-direction: column; }
 .landing .topbar { justify-content: space-between; padding: 10px clamp(16px, 4vw, 48px); }
-.landing main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); align-items: center; gap: clamp(28px, 6vw, 88px); width: min(1160px, 100%); margin: 0 auto; padding: clamp(24px, 5vw, 64px) clamp(16px, 4vw, 48px); }
-.hero h1 { font-size: clamp(32px, 4.600vw, 54px); line-height: 1.08; letter-spacing: -.02em; margin: 0 0 14px; text-wrap: balance; }
-.hero p { color: var(--muted); font-size: 18px; margin: 0 0 30px; max-width: 46ch; }
-.features { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; }
-.features li { color: var(--muted); font-size: 14px; border-left: 2px solid var(--accent); padding-left: 12px; }
-.features b { display: block; color: var(--ink); font-size: 15px; }
+.landing main { flex: 1; align-content: center; display: grid; gap: 20px; width: min(520px, 100%); margin: 0 auto; padding: clamp(24px, 5vw, 56px) 16px; }
+.landing h1 { font-size: clamp(28px, 5vw, 38px); line-height: 1.15; letter-spacing: -.02em; margin: 0; text-align: center; }
+.saved ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.saved li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.saved li div { flex: 1; display: grid; }
+.saved small { color: var(--muted); overflow-wrap: anywhere; }
 .home { max-width: 560px; margin: 0 auto; padding: 64px 20px; }
 .card .primary { min-height: 44px; }
 
@@ -449,3 +450,41 @@ button:hover:not(:disabled) { border-color: var(--line-strong); background-image
   .roominfo code { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
   .roominfo button { font-size: 0; width: 40px; padding: 0; flex: none; gap: 0; }
 }
+
+/* ---------- files ---------- */
+.files { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); zoom: var(--ui-scale, 1); }
+.file { display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 8px; }
+.file.active { background: var(--inset); border-color: var(--line-strong); }
+.file button { border: 0; background: none; }
+.file-open { font: 13px ui-monospace, Menlo, monospace; padding: 4px 10px; color: var(--muted); }
+.file.active .file-open { color: var(--ink); }
+.file .file-tool { padding: 0 5px; min-height: 28px; color: var(--muted); }
+.file-name { display: inline-flex; gap: 4px; }
+.file-name input { width: 150px; padding: 4px 8px; font: 13px ui-monospace, Menlo, monospace; }
+.file-name button { padding: 0 7px; }
+.file-actions { display: flex; gap: 6px; margin-left: auto; }
+.room-title { color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- polls and own stickers ---------- */
+.chat .maker { display: grid; align-items: stretch; gap: 8px; margin: 0 10px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); max-height: 60vh; overflow-y: auto; }
+.maker header { display: flex; align-items: center; justify-content: space-between; }
+.maker header button { padding: 0 7px; min-height: 28px; }
+.maker input:not([type]) { background: var(--panel); padding: 7px 10px; }
+.maker canvas { width: 140px; height: 140px; justify-self: center; }
+.maker-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.maker .error { margin: 0; font-size: 13px; }
+.check, .range { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.range input { flex: 1; padding: 0; accent-color: var(--accent); }
+.poll { display: grid; gap: 6px; min-width: 210px; padding: 2px 0 4px; }
+.poll-question { overflow-wrap: anywhere; }
+.poll .option { position: relative; justify-content: space-between; gap: 10px; padding: 6px 10px; text-align: left; background: var(--panel); overflow: hidden; opacity: 1; }
+.poll .option i { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .22; transition: width .25s; }
+.poll .option span { position: relative; overflow-wrap: anywhere; }
+.poll .option.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.poll .votes { font-weight: 700; }
+.poll-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+.poll-foot button { padding: 2px 8px; min-height: 0; font-size: 12px; color: var(--ink); }
+.my-sticker { position: relative; display: grid; }
+.sticker-grid .forget { position: absolute; top: 0; right: 0; padding: 3px; border-radius: 50%; background: var(--raised); border-color: var(--line); }
+.my-sticker-image { display: block; margin: 4px auto; }

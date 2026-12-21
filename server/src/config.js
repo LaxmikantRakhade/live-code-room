@@ -40,7 +40,15 @@ export const config = Object.freeze({
     maxChatChars: 1_000,
     maxNameChars: 24,
     chatHistory: 200,
-    maxSocketPayloadBytes: 256 * 1024,
+    maxSocketPayloadBytes: 1.5 * 1024 * 1024,
+    maxProjectFiles: 10,
+    maxProjectChars: 250_000,
+    maxDocBytes: 6 * 1024 * 1024, // all editing history of a room
+    maxStickerBytes: 300 * 1024,
+    maxRoomStickerBytes: 6 * 1024 * 1024,
+    maxTotalStickerBytes: 60 * 1024 * 1024,
+    maxTitleChars: 60,
+    maxRoomMs: int("MAX_ROOM_SECONDS", 2 * 60 * 60) * 1000,
     emptyRoomTtlMs: 60 * 60 * 1000,
   }),
 

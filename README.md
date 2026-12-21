@@ -1,23 +1,24 @@
 # Live Code Room
 
-A real-time coding interview room. Create a room, share the link, and write and run code together.
+Create a room, share the link, and write and run code together.
 
 **Live:** https://live-code-room.onrender.com (free hosting: the first load can take about a minute)
 
 ## Features
 
 - Shared Monaco editor with live cursors and conflict-free editing (Yjs)
+- Up to 11 code files per room: create, rename, delete, open from the computer, download one file or a zip
 - Run C, C++, Java, Python and JavaScript with program input; output is shared with the room
 - Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
 - Up to 5 editors and 50 viewers per room
 - Host controls: roles, limits, removing people, discouraging screenshots
-- Planned meetings: choose 30 minutes to 2 hours and a start time when creating the room. Early guests see a countdown, and the question and code stay hidden from them until the start
-- Chat with animated emoji, stickers, reactions, replies, editing, deleting, read receipts and text formatting
+- Meetings of 30 minutes to 2 hours, now or at a planned time. Early guests see a countdown, and the notes and code stay hidden from them until the start. A room closes two hours after it opens
+- Chat with polls, animated emoji, stickers, stickers made from a photo or emoji, reactions, replies, editing, deleting, read receipts and text formatting
 - Editor help: suggestions, snippets, names from your code, auto-correction, and a list of errors with one-click fixes
 - Light and dark mode for the whole app, following the device by default
 - Host can lock the room so nobody new joins; copy or download the code
 - Accessibility: text size, high contrast, easier reading, reduced motion, screen reader mode and keyboard navigation
-- Interview question and a shared timer
+- Notes from the host and a shared timer
 - Reconnects automatically and survives page refreshes
 
 ## Tech stack
@@ -49,6 +50,7 @@ All variables are optional.
 |---|---|
 | `PORT` | Server port (default 3001) |
 | `ALLOWED_ORIGINS` | Comma-separated origins allowed to connect (default: same host) |
+| `MAX_ROOM_SECONDS` | How long a room stays open (default 7200) |
 | `TRUST_PROXY` | Set to `1` behind a reverse proxy (already set in the Docker image) |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | TURN server for calls on restrictive networks |
 
