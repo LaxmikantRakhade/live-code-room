@@ -1,7 +1,8 @@
 // Voice call for the host and editors. Audio flows peer to peer (WebRTC mesh);
 // the server only relays signalling messages (offer, answer, ICE candidates). Viewers cannot join.
 import { useEffect, useRef, useState } from "react";
-import { socket } from "../socket";
+import { createMic } from "../noiseFilter";
+import { socket, storage } from "../socket";
 
 const FALLBACK_ICE = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
 let iceServers = FALLBACK_ICE;
@@ -64,9 +65,13 @@ export default function VoiceCall({ users, me }) {
   const [silentMic, setSilentMic] = useState(false);
   const [mics, setMics] = useState([]);
   const [micId, setMicId] = useState("");
+  const [noiseFilter, setNoiseFilter] = useState(() => storage.get("lcr-noise-filter") !== "off");
+  const [filterAvailable, setFilterAvailable] = useState(true);
   const [ringDismissed, setRingDismissed] = useState(false);
   const inCallRef = useRef(false);
 
+  const mic = useRef(null); // see createMic
+  const rawMeter = useRef(null); // unfiltered input: filtered silence must not look like a dead microphone
   const localStream = useRef(null);
   const peers = useRef(new Map()); // peerId -> RTCPeerConnection
   const queues = useRef(new Map()); // peerId -> promise chain, so signals are applied in order
@@ -93,6 +98,16 @@ export default function VoiceCall({ users, me }) {
     }
   }
 
+  function attachMic(next) {
+    mic.current?.stop();
+    mic.current = next;
+    localStream.current = next.stream;
+    setFilterAvailable(next.filterAvailable);
+    addMeter(me?.id, next.raw);
+    rawMeter.current = meters.current.get(me?.id);
+    addMeter(me?.id, next.stream);
+  }
+
   useEffect(() => {
     if (!inCall) return;
     const buffer = new Uint8Array(256);
@@ -105,7 +120,8 @@ export default function VoiceCall({ users, me }) {
       if (mine) {
         const l = level(mine, buffer);
         setMicLevel(Math.min(100, Math.round(l * 2.5)));
-        quietTicks = l > 2 ? 0 : quietTicks + 1;
+        const input = rawMeter.current ? level(rawMeter.current, buffer) : l;
+        quietTicks = input > 2 ? 0 : quietTicks + 1;
         setSilentMic(quietTicks > 40); // ~8 seconds of digital silence
       }
     }, 200);
@@ -195,7 +211,9 @@ export default function VoiceCall({ users, me }) {
 
   function stopEverything({ notifyServer = true } = {}) {
     for (const id of [...peers.current.keys()]) closePeer(id);
-    localStream.current?.getTracks().forEach((t) => t.stop());
+    mic.current?.stop();
+    mic.current = null;
+    rawMeter.current = null;
     localStream.current = null;
     inCallRef.current = false;
     meters.current.clear();
@@ -285,7 +303,7 @@ export default function VoiceCall({ users, me }) {
       .then((devices) => setMics(devices.filter((d) => d.kind === "audioinput")))
       .catch(() => {});
     setMicId(stream.getAudioTracks()[0]?.getSettings().deviceId || deviceId || "");
-    return stream;
+    return createMic(stream, noiseFilter);
   }
 
   async function joinCall() {
@@ -295,13 +313,12 @@ export default function VoiceCall({ users, me }) {
     setRingDismissed(true);
     audioCtx.current ||= new AudioContext(); // created inside the click so the browser allows audio
     try {
-      localStream.current = await openMic();
+      attachMic(await openMic());
     } catch (err) {
       setJoining(false);
       setError(micErrorMessage(err));
       return;
     }
-    addMeter(me?.id, localStream.current);
     socket.emit("call-join", ({ peers: ids, error: err } = {}) => {
       if (err) {
         stopEverything({ notifyServer: false });
@@ -320,16 +337,14 @@ export default function VoiceCall({ users, me }) {
 
   async function switchMic(deviceId) {
     try {
-      const stream = await openMic(deviceId);
-      const track = stream.getAudioTracks()[0];
+      const next = await openMic(deviceId);
+      const track = next.stream.getAudioTracks()[0];
       track.enabled = !muted;
       for (const pc of peers.current.values()) {
         const sender = pc.getSenders().find((s) => s.track?.kind === "audio");
         await sender?.replaceTrack(track); // no renegotiation needed
       }
-      localStream.current?.getTracks().forEach((t) => t.stop());
-      localStream.current = stream;
-      addMeter(me?.id, stream);
+      attachMic(next);
       setError("");
     } catch (err) {
       setError(micErrorMessage(err));
@@ -344,6 +359,13 @@ export default function VoiceCall({ users, me }) {
   function leaveCall() {
     stopEverything();
     resetUi();
+  }
+
+  function toggleNoiseFilter() {
+    const next = !noiseFilter;
+    setNoiseFilter(next);
+    storage.set("lcr-noise-filter", next ? "on" : "off");
+    mic.current?.setEnabled(next);
   }
 
   function toggleMute() {
@@ -415,6 +437,11 @@ export default function VoiceCall({ users, me }) {
           <button onClick={toggleMute} className={muted ? "muted-btn" : ""} aria-pressed={muted}>
             {muted ? "Unmute" : "Mute"}
           </button>
+          {filterAvailable && (
+            <button onClick={toggleNoiseFilter} aria-pressed={noiseFilter} title="Removes background noise from your microphone">
+              Noise filter: {noiseFilter ? "on" : "off"}
+            </button>
+          )}
           {mics.length > 1 && (
             <select className="mic-select" value={micId} onChange={(e) => switchMic(e.target.value)} aria-label="Microphone">
               {mics.map((m, i) => (

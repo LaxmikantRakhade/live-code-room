@@ -22,7 +22,7 @@ describe("HTTP", () => {
     assert.deepEqual(await res.json(), { status: "ok" });
     const csp = res.headers.get("content-security-policy");
     assert.match(csp, /default-src 'self'/);
-    assert.match(csp, /script-src 'self'(;|$)/);
+    assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'(;|$)/);
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /object-src 'none'/);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");

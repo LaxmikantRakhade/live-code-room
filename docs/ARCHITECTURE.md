@@ -22,6 +22,8 @@ Roles set by the host are remembered per browser. A tab id in `sessionStorage` l
 
 Audio goes directly between browsers over WebRTC. The server relays only offers, answers and ICE candidates, and only between call members. With at most five people a mesh is enough; larger calls would need an SFU. STUN is built in, and a TURN server can be configured for networks that block direct connections.
 
+Before sending, the microphone passes through RNNoise (WebAssembly in an AudioWorklet), which keeps speech and removes background noise. If it cannot start, the plain microphone is used.
+
 ## Timer
 
 The server stores the end time and sends the remaining seconds, so different device clocks do not matter.

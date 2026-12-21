@@ -23,7 +23,7 @@ export function createApp() {
         useDefaults: false,
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
+          scriptSrc: ["'self'", "'wasm-unsafe-eval'"], // WebAssembly for the noise filter, not JavaScript eval
           // Monaco and React set inline styles at runtime.
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", "data:"],

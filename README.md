@@ -8,7 +8,7 @@ A real-time coding interview room. Create a room, share the link, and write and 
 
 - Shared Monaco editor with live cursors and conflict-free editing (Yjs)
 - Run C, C++, Java, Python and JavaScript with program input; output is shared with the room
-- Voice call for the host and editors (WebRTC)
+- Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
 - Host controls: editor and viewer roles, room limits, removing people
 - Interview question, chat and a shared timer
 - Reconnects automatically and survives page refreshes
