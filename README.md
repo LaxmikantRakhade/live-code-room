@@ -8,7 +8,7 @@ Create a room, share the link, and write and run code together.
 
 - Shared Monaco editor with live cursors and conflict-free editing (Yjs)
 - Up to 11 code files per room: create, rename, delete, open from the computer, download one file or a zip
-- Run C, C++, Java, Python and JavaScript with program input; output is shared with the room
+- Run C (C17), C++ (C++20), Java 21, Python 3 with numpy, and JavaScript (Node.js 22) with program input; output is shared with the room
 - Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
 - Up to 5 editors and 50 viewers per room
 - Host controls: roles, limits, removing people, discouraging screenshots

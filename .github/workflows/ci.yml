@@ -1,7 +1,6 @@
 name: CI
 on:
   push:
-    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -19,3 +18,18 @@ jobs:
       - run: npm run lint
       - run: npm run build --prefix client
       - run: npm test
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t app .
+      - run: docker run -d --name app --memory 512m -p 10000:10000 app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix server
+      - run: curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://localhost:10000/health
+      - run: node server/test/languages.js http://localhost:10000
+      - if: always()
+        run: docker logs app

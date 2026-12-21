@@ -7,9 +7,13 @@ RUN npm run build
 
 FROM node:22-bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends gcc g++ libc6-dev python3 openjdk-17-jdk-headless \
+ && apt-get install -y --no-install-recommends gcc g++ libc6-dev python3 python3-numpy \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin runner
+COPY --from=eclipse-temurin:21-jdk-jammy /opt/java/openjdk /opt/java
+RUN rm -rf /opt/java/jmods /opt/java/lib/src.zip && ln -s /opt/java/bin/java /opt/java/bin/javac /usr/local/bin/
+# Compiling <bits/stdc++.h> ahead of time makes C++ programs start much sooner. The options must match server/src/runner.js.
+RUN header="$(find /usr/include -path '*bits/stdc++.h' | head -1)" && g++ -O2 -std=c++20 -x c++-header "$header" -o "$header.gch"
 
 WORKDIR /app/server
 COPY server/package*.json ./

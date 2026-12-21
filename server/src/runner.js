@@ -17,7 +17,7 @@ import { config } from "./config.js";
 const { runTimeoutMs, compileTimeoutMs, maxOutputBytes, maxParallel } = config.runner;
 const MAX_LINES = 300;
 
-// macOS (clang) has no <bits/stdc++.h>; we ship a small replacement for local development.
+// macOS (clang) has no <bits/stdc++.h>; we ship a small replacement for local development. Elsewhere it would hide the real one.
 const INCLUDE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "include");
 
 const isLinux = process.platform === "linux";
@@ -51,7 +51,7 @@ const LANGUAGES = {
   },
   cpp: {
     file: "main.cpp",
-    compile: ["g++", "-O2", "-std=c++17", "-I", INCLUDE_DIR, "-o", "main", "main.cpp"],
+    compile: ["g++", "-O2", "-std=c++20", ...(process.platform === "darwin" ? ["-I", INCLUDE_DIR] : []), "-o", "main", "main.cpp"],
     linked: /\.(cpp|cc)$/i,
     run: ["./main"],
     memory: 256 * MB,
@@ -99,7 +99,7 @@ function exec(cmd, args, { cwd, stdin = "", timeoutMs, memory }) {
       child = spawn(file, argv, {
         cwd,
         // Deliberately minimal: no secrets, no proxy settings, nothing inherited from the server.
-        env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, LANG: "C.UTF-8" },
+        env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, LANG: "C.UTF-8", OPENBLAS_NUM_THREADS: "1" },
         detached: true, // own process group, so the whole tree can be killed at once
         ...(sandboxUser || {}),
       });
