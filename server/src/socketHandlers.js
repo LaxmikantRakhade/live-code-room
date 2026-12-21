@@ -73,13 +73,28 @@ export function attachSocketHandlers(io) {
     }
   }
 
-  // Start planned meetings on time.
+  /** Tells everyone about a new plan, or that the meeting is open. Guests then receive what was kept from them. */
+  function sendSchedule(room) {
+    const plan = room.schedule();
+    for (const user of room.users.values()) {
+      io.to(user.id).emit("schedule", plan.startsAt || isHost(user) ? plan : { ...plan, content: room.content() });
+    }
+    io.to(room.id).emit("timer", room.timerState());
+  }
+
+  // Start planned meetings on time, and announce the end.
   const scheduler = setInterval(() => {
     for (const room of rooms.values()) {
-      if (!room.startIfDue()) continue;
-      io.to(room.id).emit("schedule", { startsAt: null });
-      io.to(room.id).emit("timer", room.timerState());
-      systemMessage(room, "The meeting has started");
+      if (room.startIfDue()) {
+        sendSchedule(room);
+        systemMessage(room, "The meeting has started");
+      }
+      const notice = room.timerNotice();
+      if (notice === "warning") systemMessage(room, "5 minutes left");
+      if (notice === "ended") {
+        io.to(room.id).emit("timer", room.timerState());
+        systemMessage(room, "Time is up. The room stays open, and the host can add 30 minutes to meetings shorter than 2 hours.");
+      }
     }
   }, 500);
   scheduler.unref();
@@ -164,17 +179,25 @@ export function attachSocketHandlers(io) {
 
     // ---------- rooms ----------
 
-    on("create-room", (_data, reply, ack) => {
+    on("create-room", (data, reply, ack) => {
       if (!ack) return;
       if (rooms.size >= limits.maxRooms) return reply({ error: "The server is at capacity. Please try again later." });
       if (roomCreationsPerIp.get(ip) >= limits.roomCreationsPerIpPerHour) {
         return reply({ error: "Too many rooms created from your network. Please try again later." });
       }
-      roomCreationsPerIp.increment(ip);
       let roomId = newRoomId();
       while (rooms.has(roomId)) roomId = newRoomId();
       const hostToken = newSecret();
-      rooms.set(roomId, new Room(roomId, { hostToken }));
+      const created = new Room(roomId, { hostToken });
+      if (isObject(data)) {
+        const planError = data.startsAt ? created.setSchedule(data) : created.setLength(data.minutes);
+        if (planError) {
+          created.destroy();
+          return reply({ error: planError });
+        }
+      }
+      roomCreationsPerIp.increment(ip);
+      rooms.set(roomId, created);
       logger.info("room created", { roomId });
       reply({ roomId, hostToken });
     });
@@ -244,8 +267,14 @@ export function attachSocketHandlers(io) {
 
     // ---------- collaborative editing ----------
 
+    const mayEdit = () => canEdit(me()) && room.isOpenTo(me());
+    /** Sends to the others in the room; before a planned start nobody but the host may receive content. */
+    const sendToOpen = (event, payload) => {
+      if (!room.startsAt) socket.to(room.id).emit(event, payload);
+    };
+
     on("y-update", (update) => {
-      if (!room || !canEdit(me())) return;
+      if (!mayEdit()) return;
       if (!isBinary(update) || update.length > limits.maxSocketPayloadBytes) return;
       const before = room.code.length;
       try {
@@ -253,28 +282,29 @@ export function attachSocketHandlers(io) {
       } catch {
         return; // malformed update
       }
-      socket.to(room.id).emit("y-update", update);
+      sendToOpen("y-update", update);
       if (room.code.length > limits.maxDocChars && room.code.length > before) {
         socket.emit("notice", { text: `The code is very large (over ${limits.maxDocChars.toLocaleString("en-US")} characters).` });
       }
     });
 
     on("awareness", (update) => {
-      if (!room || !canEdit(me())) return;
+      if (!mayEdit()) return;
       if (!isBinary(update) || update.length > 16 * 1024) return;
-      socket.to(room.id).emit("awareness", update);
+      sendToOpen("awareness", update);
     });
 
     on("language-change", (language) => {
-      if (!room || !canEdit(me()) || !LANGUAGE_IDS.includes(language)) return;
+      if (!mayEdit() || !LANGUAGE_IDS.includes(language)) return;
       room.language = language;
-      socket.to(room.id).emit("language-change", language);
+      sendToOpen("language-change", language);
     });
 
     on("question", (text) => {
       if (!room || !isHost(me())) return;
       room.question = sanitize.text(text, limits.maxQuestionChars);
-      io.to(room.id).emit("question", room.question);
+      socket.emit("question", room.question);
+      sendToOpen("question", room.question);
     });
 
     // ---------- code execution ----------
@@ -283,6 +313,7 @@ export function attachSocketHandlers(io) {
       if (!ack) return;
       if (!room || !me()) return reply({ error: "You are not in a room." });
       if (!canRun(me())) return reply({ error: "Only the host and editors can run code." });
+      if (!room.isOpenTo(me())) return reply({ error: "The meeting has not started yet." });
       if (!isObject(data) || !LANGUAGE_IDS.includes(data.language)) return reply({ error: "Unsupported language." });
       if (typeof data.code !== "string") return reply({ error: "Invalid code." });
       if (data.code.length > limits.maxCodeChars) {
@@ -293,12 +324,12 @@ export function attachSocketHandlers(io) {
       const r = room;
       const by = me().name;
       running = true;
-      socket.to(r.id).emit("run-start", { by });
+      sendToOpen("run-start", { by });
       try {
         const result = await runCode({ language: data.language, code: data.code, stdin: sanitize.text(data.stdin, limits.maxStdinChars) });
         const output = { ...result, by, language: data.language };
         reply(output);
-        if (rooms.get(r.id) === r) socket.to(r.id).emit("run-output", output);
+        if (rooms.get(r.id) === r && room === r) sendToOpen("run-output", output);
       } finally {
         running = false;
       }
@@ -349,11 +380,14 @@ export function attachSocketHandlers(io) {
     });
 
     on("timer", (data) => {
-      if (!room || !canControlTimer(me()) || !isObject(data)) return;
+      if (!room || !canControlTimer(me()) || !room.isOpenTo(me()) || !isObject(data)) return;
+      if (data.action === "extend" && !isHost(me())) return;
       if (!room.timerAction(data.action, data.minutes)) return;
       if (data.action === "start" && room.startsAt) {
         room.startsAt = null;
-        io.to(room.id).emit("schedule", { startsAt: null });
+        sendSchedule(room);
+        systemMessage(room, "The meeting has started");
+        return;
       }
       io.to(room.id).emit("timer", room.timerState());
     });
@@ -424,8 +458,7 @@ export function attachSocketHandlers(io) {
       if (!r || !isObject(data)) return;
       const error = r.setSchedule(data);
       if (error) return reply({ error });
-      io.to(r.id).emit("schedule", { startsAt: r.startsAt });
-      io.to(r.id).emit("timer", r.timerState());
+      sendSchedule(r);
       reply({ ok: true });
     });
 

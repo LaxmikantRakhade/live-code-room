@@ -1,10 +1,11 @@
 // Room page: question, editor, output, chat, voice call and timer.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { MonacoBinding } from "y-monaco";
 import { createCollab } from "../collab";
 import { attachEditorHelp, clearProblems, showProblems } from "../editorHelp";
+import { inviteLink, planFromLink, readDraft, removeOldDrafts, saveDraft } from "../meeting";
 import { editorOptions, indentSize, useSettings } from "../settings";
 import { clientKey, hostTokenKey, request, ROOM_ID_PATTERN, socket, storage, tabId } from "../socket";
 import { LANGUAGES, TEMPLATES, isTemplate } from "../templates";
@@ -17,6 +18,7 @@ import Question from "../components/Question.jsx";
 import ScreenGuard from "../components/ScreenGuard.jsx";
 import SettingsPanel from "../components/SettingsPanel.jsx";
 import Timer from "../components/Timer.jsx";
+import { PlannedBar, WaitingRoom } from "../components/Waiting.jsx";
 import VoiceCall from "../components/VoiceCall.jsx";
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -49,6 +51,7 @@ const canEditRole = (role) => role === "host" || role === "editor";
 export default function Room() {
   const { roomId } = useParams();
   const navigate = useNavigate();
+  const { search } = useLocation();
   const validRoom = ROOM_ID_PATTERN.test(roomId);
 
   const [name, setName] = useState(() => storage.get("lcr-name"));
@@ -72,7 +75,7 @@ export default function Room() {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [timer, setTimer] = useState(null);
-  const [startsAt, setStartsAt] = useState(null); // planned start of the meeting
+  const [plan, setPlan] = useState(null); // planned start: { at, local } where local is on this device's clock
   const [output, setOutput] = useState(null);
   const [running, setRunning] = useState(false);
   const [stdin, setStdin] = useState("");
@@ -90,16 +93,24 @@ export default function Room() {
 
     const onTimer = (t) => setTimer({ ...t, localEnds: Date.now() + t.remaining * 1000 });
 
+    const onPlan = ({ startsAt, startsIn }) => setPlan(startsAt ? { at: startsAt, local: Date.now() + startsIn } : null);
+    const openDocument = (yState) => {
+      collabRef.current?.destroy();
+      collabRef.current = createCollab(socket, yState);
+      setCollab(collabRef.current);
+    };
+
     async function join() {
       const hostToken = storage.get(hostTokenKey(roomId)) || undefined;
+      const draft = hostToken ? readDraft(roomId) : {};
       const res = await request("join-room", {
         roomId,
         name,
         clientKey,
         tabId,
         hostToken,
-        restore: hostToken ? readRestore(roomId) : undefined,
-        lastCode: hostToken ? lastCodeRef.current || undefined : undefined,
+        restore: hostToken ? { ...readRestore(roomId), question: draft.question, language: draft.language } : undefined,
+        lastCode: hostToken ? lastCodeRef.current || draft.code : undefined,
       });
       if (res.error) {
         setError({ message: res.error, code: res.code });
@@ -114,10 +125,8 @@ export default function Room() {
       setLanguage(res.language);
       setQuestion(res.question || "");
       onTimer(res.timer);
-      setStartsAt(res.startsAt);
-      collabRef.current?.destroy();
-      collabRef.current = createCollab(socket, res.yState);
-      setCollab(collabRef.current);
+      onPlan(res);
+      openDocument(res.yState);
       setJoined(true);
     }
 
@@ -125,7 +134,14 @@ export default function Room() {
     const onChat = (msg) => setMessages((list) => [...list.slice(-199), msg]);
     const onChatUpdate = (msg) => setMessages((list) => list.map((m) => (m.id === msg.id ? msg : m)));
     const onChatRead = (reads) => setUsers((list) => list.map((u) => (u.id in reads ? { ...u, readSeq: reads[u.id] } : u)));
-    const onSchedule = (plan) => setStartsAt(plan.startsAt);
+    const onSchedule = (next) => {
+      onPlan(next);
+      if (!next.content) return;
+      // The meeting has started: guests now receive the question and the code.
+      setLanguage(next.content.language);
+      setQuestion(next.content.question);
+      openDocument(next.content.yState);
+    };
     const onRunStart = ({ by }) => setOutput({ pending: true, by, lines: [] });
     const onKicked = () => setError({ message: "The host removed you from this room.", code: "BANNED" });
     const onNotice = ({ text }) => setNotice(text);
@@ -187,8 +203,9 @@ export default function Room() {
 
   const myself = users.find((u) => u.id === me?.id) || me; // the latest copy, e.g. after a role change
   const role = myself?.role;
-  const canEdit = canEditRole(role);
   const isHost = role === "host";
+  const waiting = !!plan && !isHost;
+  const canEdit = canEditRole(role) && !waiting;
 
   // Publish my identity for cursor labels and drop cursors of people who left or can no longer edit.
   // Runs when people come and go (newcomers need the existing cursors), not on every read receipt.
@@ -205,10 +222,31 @@ export default function Room() {
     if (!isHost || !settings || !timer) return;
     const saved = readRestore(roomId);
     const next = { ...saved, settings };
-    if (startsAt) Object.assign(next, { startsAt, minutes: timer.duration / 60 });
+    if (plan) Object.assign(next, { startsAt: plan.at, minutes: timer.duration / 60 });
     else if (saved.startsAt > Date.now() + 2000) delete next.startsAt; // cancelled, or started by hand
+    else if (timer.running) next.minutes = timer.duration / 60; // the host added time
     storage.set(restoreKey(roomId), JSON.stringify(next));
-  }, [isHost, settings, startsAt, timer, roomId]);
+  }, [isHost, settings, plan, timer, roomId]);
+
+  // The host's browser keeps a copy of the question and code.
+  useEffect(() => {
+    if (!isHost || !collab) return;
+    let timeout;
+    const save = () => saveDraft(roomId, { code: collab.ytext.toString(), question, language });
+    const later = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(save, 500);
+    };
+    later();
+    collab.ytext.observe(later);
+    window.addEventListener("pagehide", save);
+    return () => {
+      clearTimeout(timeout);
+      collab.ytext.unobserve(later);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [isHost, collab, question, language, roomId]);
+  useEffect(removeOldDrafts, []);
 
   // Remote cursor colours and name labels. Names and colours come from the server's user list,
   // never from other clients' awareness data, so they cannot inject CSS.
@@ -280,6 +318,15 @@ export default function Room() {
     return () => clearTimeout(t);
   }, [notice]);
 
+  // The room is not open on the server yet, but the invite link says when it will be: keep trying.
+  const linkPlan = error?.code === "ROOM_NOT_FOUND" ? planFromLink(search) : null;
+  const keepTrying = !!linkPlan;
+  useEffect(() => {
+    if (!keepTrying) return;
+    const id = setInterval(() => setRetryCount((n) => n + 1), 10_000);
+    return () => clearInterval(id);
+  }, [keepTrying]);
+
   const currentCode = () => collabRef.current?.ytext.toString() ?? "";
 
   function changeLanguage(next) {
@@ -312,7 +359,7 @@ export default function Room() {
   }
 
   async function copyLink() {
-    const link = `${window.location.origin}/room/${roomId}`;
+    const link = inviteLink(roomId, plan, timer.duration / 60);
     try {
       await navigator.clipboard.writeText(link);
       setCopied(true);
@@ -359,6 +406,14 @@ export default function Room() {
             Join room
           </button>
         </form>
+      </main>
+    );
+  }
+
+  if (linkPlan) {
+    return (
+      <main className="home">
+        <WaitingRoom plan={linkPlan} minutes={linkPlan.minutes} hostAway />
       </main>
     );
   }
@@ -410,7 +465,7 @@ export default function Room() {
         </div>
         <PeopleList users={users} me={me} />
         {joined && <VoiceCall users={users} me={myself} />}
-        {timer && <Timer timer={timer} canControl={canEdit} startsAt={startsAt} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
+        {timer && <Timer timer={timer} canControl={canEdit} onSetTime={isHost ? () => setShowSchedule(true) : null} />}
         <span className={`dot ${connected ? "on" : ""}`} role="img" aria-label={connected ? "Connected" : "Reconnecting"} title={connected ? "Connected" : "Reconnecting..."} />
         <button className="gear" onClick={() => setShowPreferences(true)} aria-label="Settings" title="Settings (Ctrl/Cmd + ,)">
           ⚙
@@ -425,11 +480,14 @@ export default function Room() {
         </button>
       </header>
       {showPreferences && <SettingsPanel onClose={() => setShowPreferences(false)} />}
-      {showSchedule && isHost && timer && <MeetingSchedule startsAt={startsAt} timer={timer} onClose={() => setShowSchedule(false)} />}
+      {showSchedule && isHost && timer && <MeetingSchedule plan={plan} timer={timer} onClose={() => setShowSchedule(false)} />}
       {showSettings && isHost && settings && limits && <HostPanel users={users} settings={settings} limits={limits} onClose={() => setShowSettings(false)} />}
 
+      {plan && isHost && <PlannedBar plan={plan} onChange={() => setShowSchedule(true)} />}
+
       <section className="workspace">
-        <div className="editor-col">
+        {waiting && <WaitingRoom plan={plan} minutes={timer.duration / 60} />}
+        <div className="editor-col" inert={waiting}>
           <Question question={question} isHost={isHost} />
           <div className="toolbar">
             <select value={language} onChange={(e) => changeLanguage(e.target.value)} aria-label="Language" disabled={!canEdit}>

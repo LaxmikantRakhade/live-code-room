@@ -1,22 +1,12 @@
-// Host dialog: how long the meeting is, and whether it starts now or by itself at a chosen time.
+// Host dialog: the length of the meeting, and whether it starts now or by itself at a chosen time.
 import { useEffect, useState } from "react";
+import { suggestedStart, toInputValue } from "../meeting";
 import { request, socket } from "../socket";
+import { LengthField, StartField } from "./MeetingFields.jsx";
 
-const PRESETS = [15, 30, 45, 60, 90, 120];
-const MIN = 1;
-const MAX = 300;
-
-/** Value for a datetime-local input, in the local time zone. */
-function toInputValue(ms) {
-  const d = new Date(ms);
-  return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
-const clock = (ms) => new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-
-export default function MeetingSchedule({ startsAt, timer, onClose }) {
-  const [value, setValue] = useState(() => toInputValue(startsAt || Date.now() + 10 * 60_000));
-  const [length, setLength] = useState(String(timer.duration / 60));
+export default function MeetingSchedule({ plan, timer, onClose }) {
+  const [start, setStart] = useState(() => toInputValue(plan?.at || suggestedStart()));
+  const [minutes, setMinutes] = useState(timer.duration / 60);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -25,11 +15,7 @@ export default function MeetingSchedule({ startsAt, timer, onClose }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const minutes = Number(length);
-  const validLength = Number.isInteger(minutes) && minutes >= MIN && minutes <= MAX;
-  const start = new Date(value).getTime();
-
-  async function plan(data) {
+  async function save(data) {
     const res = await request("schedule", data);
     if (res.error) setError(res.error);
     else onClose();
@@ -53,41 +39,25 @@ export default function MeetingSchedule({ startsAt, timer, onClose }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            plan({ startsAt: start, minutes });
+            save({ startsAt: new Date(start).getTime(), minutes });
           }}
         >
-          <label>
-            <b>Length in minutes</b>
-            <input type="number" min={MIN} max={MAX} step="1" value={length} onChange={(e) => setLength(e.target.value)} onFocus={(e) => e.target.select()} required autoFocus />
-          </label>
-          <div className="schedule-row" role="group" aria-label="Common lengths">
-            {PRESETS.map((m) => (
-              <button type="button" key={m} aria-pressed={minutes === m} className={minutes === m ? "on" : ""} onClick={() => setLength(String(m))}>
-                {m} min
-              </button>
-            ))}
-          </div>
-          <label>
-            <b>Start time</b>
-            <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} required />
-          </label>
-          <p className="muted">
-            {validLength && start ? `The timer starts by itself on ${clock(start)} and ends at ${new Date(start + minutes * 60_000).toLocaleTimeString([], { timeStyle: "short" })}.` : `Choose a start time and a length from ${MIN} to ${MAX} minutes.`}
-          </p>
+          <LengthField minutes={minutes} onChange={setMinutes} />
+          <StartField value={start} minutes={minutes} onChange={setStart} />
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
-          <div className="schedule-row">
+          <div className="row-actions">
             <button type="submit" className="primary">
-              {startsAt ? "Update start time" : "Set start time"}
+              {plan ? "Update start time" : "Set start time"}
             </button>
-            <button type="button" onClick={startNow} disabled={!validLength}>
+            <button type="button" onClick={startNow}>
               Start now
             </button>
-            {startsAt && (
-              <button type="button" onClick={() => plan({ startsAt: null })}>
+            {plan && (
+              <button type="button" onClick={() => save({ startsAt: null })}>
                 Cancel meeting time
               </button>
             )}

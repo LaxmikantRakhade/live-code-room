@@ -87,7 +87,7 @@ export function editorOptions(s, { readOnly }) {
     lineNumbers: s.lineNumbers,
     cursorStyle: s.cursorStyle,
     bracketPairColorization: { enabled: s.bracketColors },
-    quickSuggestions: s.suggestions,
+    quickSuggestions: { other: s.suggestions, comments: false, strings: false },
     suggestOnTriggerCharacters: s.suggestions,
     acceptSuggestionOnEnter: s.acceptOnEnter ? "on" : "off",
     autoClosingBrackets: s.autoClose ? "languageDefined" : "never",

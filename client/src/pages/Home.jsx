@@ -1,6 +1,8 @@
 // Home page: enter a name, then create a room or join one by id or link.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { LengthField, StartField } from "../components/MeetingFields.jsx";
+import { suggestedStart, toInputValue } from "../meeting";
 import { hostTokenKey, request, ROOM_ID_PATTERN, storage } from "../socket";
 
 /** Accepts a bare room id or any URL containing /room/<id>. */
@@ -16,6 +18,9 @@ export default function Home() {
   const [name, setName] = useState(() => storage.get("lcr-name"));
   const [joinInput, setJoinInput] = useState("");
   const [error, setError] = useState("");
+  const [minutes, setMinutes] = useState(60);
+  const [planned, setPlanned] = useState(false);
+  const [start, setStart] = useState(() => toInputValue(suggestedStart()));
   const [creating, setCreating] = useState(false);
 
   function requireName() {
@@ -28,10 +33,11 @@ export default function Home() {
     return false;
   }
 
-  async function createRoom() {
+  async function createRoom(e) {
+    e.preventDefault();
     if (!requireName()) return;
     setCreating(true);
-    const res = await request("create-room");
+    const res = await request("create-room", { minutes, startsAt: planned ? new Date(start).getTime() : undefined });
     setCreating(false);
     if (res.error) return setError(res.error);
     storage.set(hostTokenKey(res.roomId), res.hostToken); // proves to the server that this browser is the host
@@ -43,7 +49,8 @@ export default function Home() {
     if (!requireName()) return;
     const id = parseRoomId(joinInput);
     if (!id) return setError("Enter a valid room id or paste the room link.");
-    navigate(`/room/${id}`);
+    const query = joinInput.match(/\?at=\d+&len=\d+/)?.[0] || ""; // the planned time in an invite link
+    navigate(`/room/${id}${query}`);
   }
 
   return (
@@ -67,9 +74,24 @@ export default function Home() {
           }}
         />
 
-        <button className="primary" onClick={createRoom} disabled={creating}>
-          {creating ? "Creating room..." : "Create a new room"}
-        </button>
+        <form className="create" onSubmit={createRoom}>
+          <LengthField minutes={minutes} onChange={setMinutes} />
+          <fieldset className="choices">
+            <legend>Start</legend>
+            <label>
+              <input type="radio" name="start" checked={!planned} onChange={() => setPlanned(false)} />
+              <span>When I press start</span>
+            </label>
+            <label>
+              <input type="radio" name="start" checked={planned} onChange={() => setPlanned(true)} />
+              <span>At a set time</span>
+            </label>
+          </fieldset>
+          {planned && <StartField value={start} minutes={minutes} onChange={setStart} />}
+          <button className="primary" type="submit" disabled={creating}>
+            {creating ? "Creating room..." : planned ? "Create a planned room" : "Create a new room"}
+          </button>
+        </form>
 
         <div className="or">
           <span>or</span>

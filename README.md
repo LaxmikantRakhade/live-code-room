@@ -11,7 +11,7 @@ A real-time coding interview room. Create a room, share the link, and write and 
 - Voice call for the host and editors (WebRTC) with background noise removal (RNNoise)
 - Up to 5 editors and 50 viewers per room
 - Host controls: roles, limits, removing people, discouraging screenshots
-- Planned meetings: any length up to 5 hours, and the timer starts by itself at the chosen time
+- Planned meetings: choose 30 minutes to 2 hours and a start time when creating the room. Early guests see a countdown, and the question and code stay hidden from them until the start
 - Chat with animated emoji, stickers, reactions, replies, editing, deleting, read receipts and text formatting
 - Editor help: suggestions, snippets, auto-correction, error underlines and quick fixes
 - Accessibility: text size, high contrast, easier reading, reduced motion, screen reader mode and keyboard navigation

@@ -264,15 +264,7 @@ button.danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }
 @keyframes emoji-pop { 40% { transform: scale(1.3) rotate(-8deg); } 70% { transform: scale(.95) rotate(5deg); } }
 
 /* ---------- meeting time and screenshots ---------- */
-.starts { font-size: 12px; color: #bbf7d0; background: #14532d; border-radius: 99px; padding: 2px 10px; white-space: nowrap; }
 .toggle { background: #0f1117; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-bottom: 8px; font-size: 13px; }
-.schedule { max-width: 480px; }
-.schedule form, .schedule label { display: grid; gap: 8px; }
-.schedule form { gap: 14px; }
-.schedule form p { margin: 0; }
-.schedule .on { background: var(--accent); color: #fff; }
-.schedule-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.schedule input { padding: 8px 10px; }
 .toggle small { color: var(--muted); }
 .toggle { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .toggle input { width: 18px; height: 18px; flex: none; accent-color: var(--green); }
@@ -312,3 +304,31 @@ kbd { font: 12px ui-monospace, Menlo, monospace; background: #232736; border: 1p
 /* the quick fix menu measures its width too small and cuts the text */
 .action-widget { min-width: 300px; }
 .action-widget :is(.actionList, .monaco-list, .monaco-list-rows) { width: 100% !important; }
+
+/* ---------- meeting time ---------- */
+.schedule { max-width: 480px; }
+.schedule form, .create { display: grid; gap: 14px; }
+.schedule form p { margin: 0; }
+.choices { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.choices legend, .start-field { font-size: 13px; color: var(--muted); }
+.choices legend { padding: 0; margin-bottom: 6px; }
+.card .choices label, .choices label { margin: 0; cursor: pointer; }
+.choices input { position: absolute; opacity: 0; }
+.choices span { display: block; border: 1px solid var(--line); border-radius: 8px; background: #232736; padding: 7px 12px; font-size: 14px; color: var(--ink); }
+.choices input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.choices input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.start-field { display: grid; gap: 6px; }
+.card .start-field { margin: 0; }
+.start-field input { color: var(--ink); font-size: 15px; }
+.planned { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; background: #14532d; color: #dcfce7; border-bottom: 1px solid var(--line); font-size: 14px; }
+.planned span { flex: 1 1 300px; }
+.planned b { font-variant-numeric: tabular-nums; }
+.waiting { display: grid; align-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; background: var(--bg); }
+.waiting h2, .waiting p { margin: 0; }
+.waiting h2 { font-size: 22px; }
+.waiting .countdown { font: 700 clamp(44px, 9vw, 84px)/1.1 ui-monospace, Menlo, monospace; }
+.home .waiting { min-height: 60vh; }
+/* the waiting room covers the editor, which stays loaded underneath */
+.workspace > .waiting, .workspace > .editor-col { grid-row: 1; grid-column: 1; }
+.workspace > .waiting { z-index: 5; }
+.planned, .workspace > .waiting { zoom: var(--ui-scale, 1); }

@@ -32,6 +32,10 @@ Before sending, the microphone passes through RNNoise (WebAssembly in an AudioWo
 
 The server stores the end time and sends the remaining seconds, so different device clocks do not matter.
 
+A meeting lasts 30, 60, 90 or 120 minutes. It starts when the host presses start, or at a planned time up to seven days ahead. Until a planned start the server sends the question, code, cursors and output to the host only; guests get a countdown and the chat. At the start they receive the full content in one event. The room announces when five minutes are left and when time is up. It stays open afterwards, and the host can add 30 minutes up to the two-hour limit.
+
+Rooms live in memory, so a planned room is lost when the server restarts or goes to sleep. The host's browser keeps the settings, plan, question and code, and restores them when the host opens the link again. The planned time is also part of the invite link, so guests still see the countdown and join as soon as the host is back.
+
 ## Code runner
 
 Each run gets a temporary folder, is compiled if needed, executed with the given input and removed afterwards. See [SECURITY.md](../SECURITY.md) for its limits.

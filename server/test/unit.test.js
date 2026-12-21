@@ -43,12 +43,27 @@ describe("Room", () => {
     assert.equal(room.timerAction("pause"), false, "nothing to pause");
     assert.equal(room.timerAction("start"), true);
     assert.equal(room.timerState().running, true);
-    assert.equal(room.timerAction("set", 0), false);
-    assert.equal(room.timerAction("set", 12.5), false);
-    assert.equal(room.timerAction("set", 301), false);
-    assert.equal(room.timerAction("set", 12), true);
-    assert.equal(room.timerAction("set", 15), true);
-    assert.deepEqual(room.timerState(), { duration: 900, remaining: 900, running: false });
+    for (const minutes of [0, 15, 45, 150, "30", undefined]) assert.equal(room.timerAction("set", minutes), false, String(minutes));
+    assert.equal(room.timerAction("set", 90), true);
+    assert.deepEqual(room.timerState(), { duration: 5400, remaining: 5400, running: false });
+    assert.equal(room.timerAction("extend"), true);
+    assert.deepEqual(room.timerState(), { duration: 7200, remaining: 7200, running: false });
+    assert.equal(room.timerAction("extend"), false, "two hours is the maximum");
+  });
+
+  test("a warning near the end, then one end notice, and more time afterwards", () => {
+    const room = new Room("aaaaaa", { hostToken: "t" });
+    room.timerAction("set", 30);
+    room.timerAction("start");
+    assert.equal(room.timerNotice(), null);
+    room.timer.endsAt = Date.now() + 299_000;
+    assert.equal(room.timerNotice(), "warning");
+    assert.equal(room.timerNotice(), null, "only once");
+    room.timer.endsAt = Date.now() - 1;
+    assert.equal(room.timerNotice(), "ended");
+    assert.equal(room.timerNotice(), null, "only once");
+    assert.equal(room.timerAction("extend"), true);
+    assert.deepEqual(room.timerState(), { duration: 3600, remaining: 1800, running: true });
   });
 
   test("chat history is capped", () => {

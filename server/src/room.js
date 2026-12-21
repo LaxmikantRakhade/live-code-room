@@ -4,12 +4,15 @@ import crypto from "node:crypto";
 import * as Y from "yjs";
 import { ChatLog } from "./chat.js";
 import { config } from "./config.js";
+import { LANGUAGE_IDS } from "./runner.js";
 
 const { limits } = config;
 
 export const ROLES = Object.freeze({ HOST: "host", EDITOR: "editor", VIEWER: "viewer" });
-const MAX_TIMER_MINUTES = 300;
-const validMinutes = (minutes) => Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMER_MINUTES;
+export const MEETING_MINUTES = Object.freeze([30, 60, 90, 120]);
+const EXTEND_MINUTES = 30;
+const WARNING_SECONDS = 5 * 60;
+const validMinutes = (minutes) => MEETING_MINUTES.includes(minutes);
 
 const COLORS = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
 
@@ -59,6 +62,8 @@ const safeEqual = (a, b) => crypto.timingSafeEqual(a, b);
 
 // ---------- Room ----------
 
+const EMPTY_DOC = Y.encodeStateAsUpdate(new Y.Doc());
+
 export class Room {
   /**
    * @param {string} id
@@ -74,7 +79,7 @@ export class Room {
     this.question = "";
     this.language = "javascript";
     this.chat = new ChatLog();
-    this.timer = { duration: 45 * 60, remaining: 45 * 60, running: false, endsAt: null };
+    this.timer = { duration: 60 * 60, remaining: 60 * 60, running: false, endsAt: null, warned: false };
     this.settings = { maxEditors: limits.maxEditorsPerRoom, maxViewers: limits.maxViewersPerRoom, allowScreenshots: true };
     /** Planned start of the meeting (epoch ms), or null. The timer starts by itself at that moment. */
     this.startsAt = null;
@@ -194,10 +199,15 @@ export class Room {
     const ahead = startsAt - Date.now();
     if (!Number.isInteger(startsAt) || ahead <= 0) return "Choose a start time in the future.";
     if (ahead > limits.maxScheduleAheadMs) return "The meeting can be planned up to 7 days ahead.";
-    if (!validMinutes(minutes)) return "Choose a length from 1 to 300 minutes.";
+    if (!validMinutes(minutes)) return "Choose a length of 30, 60, 90 or 120 minutes.";
     this.timerAction("set", minutes);
     this.startsAt = startsAt;
     return null;
+  }
+
+  /** Sets the length without planning a start. Returns an error message, or null on success. */
+  setLength(minutes) {
+    return this.timerAction("set", minutes) ? null : "Choose a length of 30, 60, 90 or 120 minutes.";
   }
 
   /** Starts the timer when the planned time has come. Returns true if it did. */
@@ -210,7 +220,9 @@ export class Room {
   }
 
   /** Brings back what the host's browser remembers after the server lost the room. */
-  restore({ settings, startsAt, minutes }) {
+  restore({ settings, startsAt, minutes, question, language }) {
+    this.question = sanitize.text(question, limits.maxQuestionChars);
+    if (LANGUAGE_IDS.includes(language)) this.language = language;
     this.updateSettings(settings && typeof settings === "object" ? settings : {});
     if (!Number.isInteger(startsAt) || !validMinutes(minutes)) return;
     if (startsAt > Date.now()) {
@@ -265,6 +277,14 @@ export class Room {
       t.running = false;
       t.remaining = t.duration;
       t.endsAt = null;
+    } else if (action === "extend" && validMinutes(t.duration / 60 + EXTEND_MINUTES)) {
+      const added = EXTEND_MINUTES * 60;
+      // After the end the clock runs again; a paused timer stays paused.
+      const run = t.running || now === 0;
+      t.duration += added;
+      t.remaining = now + added;
+      t.running = run;
+      t.endsAt = run ? Date.now() + t.remaining * 1000 : null;
     } else if (action === "set" && validMinutes(minutes)) {
       t.duration = minutes * 60;
       t.remaining = t.duration;
@@ -276,19 +296,49 @@ export class Room {
     return true;
   }
 
+  /** Called regularly: returns "warning" once near the end and "ended" once at the end, otherwise null. */
+  timerNotice() {
+    const t = this.timer;
+    if (!t.running) return null;
+    const { remaining } = this.timerState();
+    if (remaining === 0) {
+      t.running = false;
+      t.remaining = 0;
+      t.endsAt = null;
+      return "ended";
+    }
+    const near = remaining <= WARNING_SECONDS;
+    const notice = near && !t.warned ? "warning" : null;
+    t.warned = near;
+    return notice;
+  }
+
+  /** Before a planned meeting starts, only the host may see or change the question and the code. */
+  isOpenTo(user) {
+    return !!user && (!this.startsAt || user.role === ROLES.HOST);
+  }
+
+  /** The planned start. `startsIn` lets clients with a wrong clock count down correctly. */
+  schedule() {
+    return { startsAt: this.startsAt, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : null };
+  }
+
+  content() {
+    return { yState: Y.encodeStateAsUpdate(this.doc), question: this.question, language: this.language };
+  }
+
   /** Everything a newly joined client needs. */
   snapshot(me) {
+    const open = this.isOpenTo(me);
     return {
       roomId: this.id,
       me,
       users: this.list(),
-      yState: Y.encodeStateAsUpdate(this.doc),
-      question: this.question,
-      language: this.language,
+      ...(open ? this.content() : { yState: EMPTY_DOC, question: "", language: "javascript" }),
       messages: this.chat.messages,
       timer: this.timerState(),
       settings: this.settings,
-      startsAt: this.startsAt,
+      ...this.schedule(),
       limits: { editors: limits.maxEditorsPerRoom, viewers: limits.maxViewersPerRoom },
     };
   }

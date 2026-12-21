@@ -1,6 +1,7 @@
 // Integration tests for rooms, collaboration, roles, host controls, voice-call permissions, chat and timer.
 
 import assert from "node:assert/strict";
+import * as Y from "yjs";
 import { after, before, describe, test } from "node:test";
 import { closeAll, connect, createRoomAsHost, emit, joinAs, once, receives, sleep, startServer } from "./helpers.js";
 
@@ -271,7 +272,7 @@ describe("chat and timer", () => {
     const preset = once(viewer.s, "timer");
     host.s.emit("timer", { action: "set", minutes: 30 });
     assert.deepEqual(await preset, { duration: 1800, remaining: 1800, running: false });
-    host.s.emit("timer", { action: "set", minutes: 301 });
+    host.s.emit("timer", { action: "set", minutes: 45 });
     assert.equal(await receives(viewer.s, "timer"), false, "only preset durations are accepted");
   });
 });
@@ -292,6 +293,58 @@ describe("planned meetings", () => {
     assert.ok(Date.now() >= startsAt);
   });
 
+  test("a room can be created with a length and a start time", async () => {
+    const s = await connect(url);
+    assert.match((await emit(s, "create-room", { minutes: 45 })).error, /length/);
+    assert.match((await emit(s, "create-room", { minutes: 60, startsAt: Date.now() - 1000 })).error, /future/);
+    const startsAt = Date.now() + 60_000;
+    const { roomId } = await emit(s, "create-room", { minutes: 90, startsAt });
+    const early = await joinAs(url, roomId, "Early guest");
+    assert.equal(early.res.startsAt, startsAt);
+    assert.ok(Math.abs(early.res.startsIn - 60_000) < 2000);
+    assert.equal(early.res.timer.duration, 5400);
+  });
+
+  test("before the start only the host sees and changes the question and code", async () => {
+    const s = await connect(url);
+    const { roomId, hostToken } = await emit(s, "create-room", { minutes: 30, startsAt: Date.now() + 60_000 });
+    const host = await joinAs(url, roomId, "Host", { hostToken });
+    const guest = await joinAs(url, roomId, "Guest");
+    assert.equal(guest.text.toString(), "");
+    const leaks = Promise.all(["question", "y-update", "language-change", "run-start", "run-output"].map((e) => receives(guest.s, e, 1500)));
+    host.s.emit("question", "Secret question");
+    host.text.insert(0, "// prepared\n");
+    host.s.emit("language-change", "python");
+    await emit(host.s, "run", { language: "javascript", code: "console.log(1)" });
+    guest.s.emit("timer", { action: "start" });
+    guest.s.emit("question", "hacked");
+    guest.s.emit("language-change", "java");
+    assert.match((await emit(guest.s, "run", { language: "javascript", code: "1" })).error, /not started/);
+    assert.deepEqual(await leaks, [false, false, false, false, false]);
+    const other = await joinAs(url, roomId, "Other");
+    assert.equal(other.res.question, "");
+
+    const opened = once(guest.s, "schedule", (p) => p.startsAt === null);
+    host.s.emit("timer", { action: "start" });
+    const { content } = await opened;
+    assert.equal(content.question, "Secret question");
+    assert.equal(content.language, "python");
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, new Uint8Array(content.yState));
+    assert.match(doc.getText("code").toString(), /^\/\/ prepared/);
+    assert.equal((await joinAs(url, roomId, "Late")).res.timer.running, true);
+  });
+
+  test("only the host can add time", async () => {
+    const host = await createRoomAsHost(url);
+    const editor = await joinAs(url, host.roomId, "Editor");
+    editor.s.emit("timer", { action: "extend" });
+    assert.equal(await receives(host.s, "timer"), false);
+    const longer = once(editor.s, "timer");
+    host.s.emit("timer", { action: "extend" });
+    assert.equal((await longer).duration, 5400);
+  });
+
   test("a planned meeting can be cancelled", async () => {
     const host = await createRoomAsHost(url);
     await emit(host.s, "schedule", { startsAt: Date.now() + 700, minutes: 30 });
@@ -300,10 +353,11 @@ describe("planned meetings", () => {
   });
 
   test("the host's browser restores settings and the running meeting after a restart", async () => {
-    const restore = { settings: { allowScreenshots: false, maxViewers: 20 }, startsAt: Date.now() - 600_000, minutes: 30 };
+    const restore = { settings: { allowScreenshots: false, maxViewers: 20 }, startsAt: Date.now() - 600_000, minutes: 30, question: "Prepared", language: "python" };
     const s = await connect(url);
     const res = await emit(s, "join-room", { roomId: "restored0002", name: "Host", clientKey: "restore-key", hostToken: "a-valid-host-token-123", restore });
     assert.deepEqual(res.settings, { maxEditors: 5, maxViewers: 20, allowScreenshots: false });
+    assert.deepEqual([res.question, res.language], ["Prepared", "python"]);
     assert.equal(res.timer.running, true);
     assert.ok(Math.abs(res.timer.remaining - 1200) <= 1);
   });
